@@ -226,17 +226,13 @@ char *Sys_GetClipboardData(void) { return NULL; }
 /* ---- main --------------------------------------------------------------------- */
 
 /* maxsdk's virtual memory (<mx/vm.h>): malloc (the hunk) in up to 128 MiB,
-   paged to a swap file next to the game's data; what the GS reads by DMA
-   (libgl: arenas, textures) is pinned memory, frames taken as needed.
-   MX_MEMORY=phys: no VM, everything in the 32 MiB */
-#if PS2_VM
+   paged to the system's swap file; what the GS reads by DMA
+   (libgl: arenas, textures) is pinned memory, frames taken as needed */
 const struct mx_vm_config mx_vm_config = {
-	.swap = "hexen2.swp",
 	/* the writer thread: a level's load evicts many pages it wrote, and these
 	   writes go on while the EE works on the next file */
 	.clean_frames = 16,
 };
-#endif
 
 int main(int argc, char **argv) {
 	/* the command line: the settings for the PS2, then PS2_ARGS */

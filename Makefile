@@ -18,9 +18,7 @@ MXGL     ?= $(PS2MAX)/libs/libgl
 OUT      ?= $(PS2MAX)/build/apps/hexen2
 all: $(OUT)/hexen2.elf
 include $(MXGL)/mk/mxgl.mk
-# the program in VM (ld/maxsdk-vm.ld), started by mxlink; MX_MEMORY=phys:
-# all of it in physical memory (32 MiB, no VM in PCSX2's recompiler)
-MX_MEMORY ?= vm
+# an MXOS program: in VM (ld/maxsdk-vm.ld), started by the kernel (apps/mxos)
 include $(MAXSDK)/mk/maxsdk.mk
 # in VM: Hexen II in VM, libgl in core
 MX_FAST_OBJS = $(MXGL_OBJS)
@@ -66,8 +64,8 @@ $(OUT)/ps2/%.o: $(P)/%.c
 # ARGS: more of the command line. In $(OUT)/ps2/runcfg.h, rewritten only
 # when they change.
 RUNCFG := $(OUT)/ps2/runcfg.h
-$(shell mkdir -p $(OUT)/ps2; printf '#define PS2_FRAMES %s\n#define PS2_ARGS "%s"\n#define PS2_PROF %s\n#define PS2_VM %s\n' \
-  '$(or $(FRAMES),0)' '$(ARGS)' '$(or $(PROF),0)' '$(if $(filter vm,$(MX_MEMORY)),1,0)' > $(RUNCFG).new; \
+$(shell mkdir -p $(OUT)/ps2; printf '#define PS2_FRAMES %s\n#define PS2_ARGS "%s"\n#define PS2_PROF %s\n' \
+  '$(or $(FRAMES),0)' '$(ARGS)' '$(or $(PROF),0)' > $(RUNCFG).new; \
   cmp -s $(RUNCFG).new $(RUNCFG) || mv $(RUNCFG).new $(RUNCFG); rm -f $(RUNCFG).new)
 
 $(OUT)/hexen2.elf: $(OBJS) $(MXGL_OBJS) $(HLSL_OBJS) $(MX_LIB) $(MX_CRT0) $(MX_LD) $(LIBC_LIBS)
@@ -79,12 +77,8 @@ H2DATA   ?= $(PS2MAX)/build/data/hexen2demo/data1
 RUNDIR   := $(PS2MAX)/build/pcsx2-test
 run: $(OUT)/hexen2.elf
 	@[ -f $(RUNDIR)/data1/pak0.pak ] || { mkdir -p $(RUNDIR)/data1 && cp -rv "$(H2DATA)"/. $(RUNDIR)/data1/; }
-ifeq ($(MX_MEMORY),vm)
 	cp $(OUT)/hexen2.elf $(RUNDIR)/hexen2.elf && echo "host:hexen2.elf" > $(RUNDIR)/mxload.txt
 	PCSX2_EE=interp $(PCSX2_RUN) $(MX_LOADER) $(or $(TIMEOUT),1800)
-else
-	$(PCSX2_RUN) $(OUT)/hexen2.elf $(or $(TIMEOUT),600)
-endif
 
 clean:
 	rm -rf $(OUT)
