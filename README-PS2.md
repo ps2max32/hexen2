@@ -23,6 +23,7 @@ make convert                           CONVERT.ELF: the same converter on the PS
                                        and Stop; ps2/<game>/ beside the game)
 make package                           hexen2-ps2max.zip: the store's package (the
                                        program, CONVERT.ELF, ps2/game.ini; no game data)
+make -C pc [FRAMES=n] [ARGS=...] run   the same engine on the PC's OpenGL (below)
 ```
 
 `FRAMES=n` ends the program after n drawn frames with a picture (`host:hexen2.tga`) and
@@ -37,6 +38,14 @@ with beam racing its passes; `SHOT=n` takes the picture at the timedemo's frame 
 (the same picture in every run: to compare two builds); `VMHIST=1` writes each 32 KiB
 page's TLB refills of the timedemo to `host:hexen2.hist` (`libs/maxsdk/tools/vmhist.py`).
 The demo's paks have no demos: record one (`record <name> <map>`, then `stop`).
+
+The PC build (`pc/`, as Quake's) is the reference for libgl: the same engine sources
+(uHexen2's GL paths, not the `PLATFORM_PS2` ones), gl_vidps2.c's palette tables, GL state
+and command line, 640 x 512, drawn off screen through EGL (Mesa's llvmpipe), time 1/50 s a
+frame. Its `hexen2-pc.tga` and the PS2 build's `hexen2.tga` (with `FIXEDFPS=50`) at the
+same `FRAMES` and `ARGS` show the same view; what differs is libgl's (and the PS2 paths':
+the pictures' sizes). With a fixed time each call of `Sys_DoubleTime` within a frame adds
+10 us (`NET_Connect` polls until time has passed).
 
 ## Data
 

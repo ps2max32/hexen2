@@ -205,9 +205,11 @@ static u64 cycles(void) {
 }
 
 #if PS2_FIXED_FPS
-/* FIXEDFPS: each frame 1/PS2_FIXED_FPS of a second, not the clock's */
-static int frames_run;
-double Sys_DoubleTime(void) { return (double)frames_run / PS2_FIXED_FPS; }
+/* FIXEDFPS: each frame 1/PS2_FIXED_FPS of a second, not the clock's; within
+   a frame each call 10 us more (net_main.c's NET_Connect polls until time
+   has passed: the same calls in every run) */
+static int frames_run, calls;
+double Sys_DoubleTime(void) { return (double)frames_run / PS2_FIXED_FPS + calls++ * 0.00001; }
 #else
 double Sys_DoubleTime(void) {
 	static u64 base;
@@ -400,7 +402,7 @@ int main(int argc, char **argv) {
 	int last = -1;
 	for (;;) {
 #if PS2_FIXED_FPS
-		frames_run++;
+		frames_run++, calls = 0;
 #endif
 		double newtime = Sys_DoubleTime();
 		Host_Frame(newtime - oldtime);
