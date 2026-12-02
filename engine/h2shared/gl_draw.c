@@ -1631,6 +1631,33 @@ static void fxPalTexImage2D (GLenum target, GLint level, GLint internalformat, G
 GL_Upload32
 ===============
 */
+/* the bound texture's filters, by its flags (GL_Upload32's last step) */
+static void GL_TexFilters (gltexture_t *glt)
+{
+	if (glt->flags & TEX_NEAREST)
+	{
+		glTexParameterf_fp(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+		glTexParameterf_fp(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	}
+	else if (glt->flags & TEX_LINEAR)
+	{
+		glTexParameterf_fp(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		glTexParameterf_fp(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	}
+	else if (glt->flags & TEX_MIPMAP)
+	{
+		glTexParameterf_fp(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, gl_texmodes[gl_filter_idx].minimize);
+		glTexParameterf_fp(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, gl_texmodes[gl_filter_idx].maximize);
+		if (gl_max_anisotropy >= 2)
+			glTexParameterf_fp(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, gl_texture_anisotropy.value);
+	}
+	else
+	{
+		glTexParameterf_fp(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, gl_texmodes[gl_filter_idx].maximize);
+		glTexParameterf_fp(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, gl_texmodes[gl_filter_idx].maximize);
+	}
+}
+
 static void GL_Upload32 (unsigned int *data, gltexture_t *glt)
 {
 	int		samples;
@@ -1765,28 +1792,7 @@ static void GL_Upload32 (unsigned int *data, gltexture_t *glt)
 #ifdef PLATFORM_PS2
 params:
 #endif
-	if (glt->flags & TEX_NEAREST)
-	{
-		glTexParameterf_fp(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-		glTexParameterf_fp(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-	}
-	else if (glt->flags & TEX_LINEAR)
-	{
-		glTexParameterf_fp(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-		glTexParameterf_fp(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-	}
-	else if (glt->flags & TEX_MIPMAP)
-	{
-		glTexParameterf_fp(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, gl_texmodes[gl_filter_idx].minimize);
-		glTexParameterf_fp(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, gl_texmodes[gl_filter_idx].maximize);
-		if (gl_max_anisotropy >= 2)
-			glTexParameterf_fp(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, gl_texture_anisotropy.value);
-	}
-	else
-	{
-		glTexParameterf_fp(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, gl_texmodes[gl_filter_idx].maximize);
-		glTexParameterf_fp(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, gl_texmodes[gl_filter_idx].maximize);
-	}
+	GL_TexFilters (glt);
 
 	if (mark)
 		Hunk_FreeToLowMark(mark);
@@ -1904,6 +1910,173 @@ static void GL_Upload8 (byte *data, gltexture_t *glt)
 }
 
 
+#ifdef PLATFORM_PS2
+/*
+================
+ps2tex.bin: the textures made for the PS2 before (tools/ps2conv/tex.c): T8
+textures as GS memory takes them, the indices of the game's palette, made
+as GL_Upload8, GL_Upload32 and libgl make them (the sides made powers of
+two, a part at the top left of a larger texture, the levels), mapped
+(mx_vm_map_file): nothing is converted, scaled or mipmapped when a map
+loads, and libgl reads a texture's upper levels from the file
+(mxgl_TexImageMapped: pageable, never written). Found by what the game
+gives GL_LoadTexture (a hash of its size, the flags that change its texels,
+ps2_pic_pad and its indices: the game names its pictures ""). ps2/<game>/
+ps2tex.bin next to the game (CONVERT.ELF, the game's setup on the PS2),
+else <basedir>/<game>/ps2tex.bin beside the paks (make pak); a mod's
+(-game, portals) before data1's. A texture it has not is made as before.
+================
+*/
+#include <mx/vm.h>
+#include <mxgl.h>
+
+#define PTEX_ALPHA	1
+#define PTEX_PADDED	16
+#define PTEX_TEXALPHA	32	/* TEX_ALPHA after GL_Upload8 */
+
+typedef struct
+{
+	char		name[64];	/* where it is from, for a log */
+	unsigned int	off_clut;	/* 0: the shared palette */
+	unsigned int	off_level[7];
+	unsigned short	w, h, pic_w, pic_h;
+	byte		levels, flags, type, pad;
+	unsigned short	colours, pad2;
+	unsigned int	key_lo, key_hi;
+	unsigned int	pad3[2];
+} ptex_entry_t;
+
+typedef struct
+{
+	const byte		*base;
+	unsigned int		size, count;
+	const ptex_entry_t	*index;
+} ptex_file_t;
+
+static ptex_file_t	ptex[2];	/* the mod's, data1's */
+static int		ptex_opened;
+int			ps2_tex_found, ps2_tex_made;	/* from the file, made here */
+
+static void PS2_TexMap (ptex_file_t *p, const char *basedir, const char *game)
+{
+	char		path[MAX_OSPATH];
+	int		k;
+	unsigned int	size;
+	const unsigned int	*h;
+
+	if (basedir[0] == '.' && basedir[1] == '/')
+		basedir += 2;
+	else if (basedir[0] == '.' && !basedir[1])
+		basedir = "";
+	for (k = 0; k < 2 && !p->base; k++)
+	{
+		if (k == 0)
+			q_snprintf (path, sizeof(path), "ps2/%s/ps2tex.bin", game);
+		else
+			q_snprintf (path, sizeof(path), "%s%s%s/ps2tex.bin", basedir, basedir[0] ? "/" : "", game);
+		size = 0;
+		h = (const unsigned int *) mx_vm_map_file (path, &size);
+		if (!h)
+			continue;
+		if (sizeof(ptex_entry_t) != 128 || size < 32 || h[0] != 0x58455450 /* "PTEX" */ || h[1] != 1
+			|| h[4] > size || h[3] > size || h[2] > (size - h[3]) / sizeof(ptex_entry_t))
+		{
+			Con_Printf ("%s: not a texture file of this version (make it again)\n", path);
+			mx_vm_unmap_file (h);
+			continue;
+		}
+		p->base = (const byte *)h, p->size = size, p->count = h[2];
+		p->index = (const ptex_entry_t *)(p->base + h[3]);
+		Con_Printf ("%u textures made for the PS2 in %s\n", p->count, path);
+	}
+}
+
+static void PS2_TexOpen (void)
+{
+	const char	*basedir = FS_GetBasedir ();
+
+	ptex_opened = 1;
+	if (q_strcasecmp (fs_gamedir_nopath, "data1"))
+		PS2_TexMap (&ptex[0], basedir, fs_gamedir_nopath);
+	PS2_TexMap (&ptex[1], basedir, "data1");
+}
+
+/* as tools/ps2conv/tex.c's tex_key: FNV-1a (64 bits) */
+static unsigned long long PS2_TexKey (int w, int h, int flags, int pad, const byte *d)
+{
+	unsigned long long	k = 0xcbf29ce484222325ull;
+	byte			head[8];
+	int			i, n;
+
+	head[0] = w, head[1] = w >> 8, head[2] = h, head[3] = h >> 8;
+	head[4] = !!(flags & TEX_MIPMAP), head[5] = !!(flags & TEX_ALPHA);
+	head[6] = !!(flags & TEX_HOLEY), head[7] = !!pad;
+	for (i = 0; i < 8; i++)
+		k = (k ^ head[i]) * 0x100000001b3ull;
+	for (i = 0, n = w * h; i < n; i++)
+		k = (k ^ d[i]) * 0x100000001b3ull;
+	return k;
+}
+
+/* the bound texture made from the file's, glt's flags as GL_Upload8 leaves
+   them; false when it has not this one */
+static qboolean PS2_LoadTex (gltexture_t *glt, const byte *data)
+{
+	unsigned long long	key, k;
+	const ptex_entry_t	*e = NULL;
+	const ptex_file_t	*f = NULL;
+	const void		*level[7];
+	unsigned int		lo, hi, mid;
+	int			i, j;
+
+	if (glt->flags & (TEX_RGBA|TEX_TRANSPARENT|TEX_SPECIAL_TRANS))
+		return false;	/* not made there */
+	if (!ptex_opened)
+		PS2_TexOpen ();
+	if (!ptex[0].base && !ptex[1].base)
+		return false;
+	key = PS2_TexKey (glt->width, glt->height, glt->flags, ps2_pic_pad, data);
+	for (j = 0; j < 2 && !e; j++)
+	{
+		lo = 0, hi = ptex[j].count;
+		while (lo < hi)
+		{
+			mid = (lo + hi) / 2;
+			k = ptex[j].index[mid].key_lo | (unsigned long long)ptex[j].index[mid].key_hi << 32;
+			if (k == key)
+			{
+				e = &ptex[j].index[mid], f = &ptex[j];
+				break;
+			}
+			if (k < key)
+				lo = mid + 1;
+			else
+				hi = mid;
+		}
+	}
+	if (!e || e->pic_w != glt->width || e->pic_h != glt->height || !e->levels || e->levels > 7 || e->off_clut)
+	{
+		ps2_tex_made++;
+		return false;
+	}
+	for (i = 0; i < e->levels; i++)
+	{
+		if (!e->off_level[i] || e->off_level[i] >= f->size)
+		{
+			ps2_tex_made++;
+			return false;
+		}
+		level[i] = f->base + e->off_level[i];
+	}
+	mxgl_TexImageMapped (e->w, e->h, e->levels, level, NULL, e->flags & PTEX_ALPHA);
+	/* GL_Upload8's flags, then GL_Upload32's filters */
+	glt->flags = (glt->flags & ~TEX_ALPHA) | ((e->flags & PTEX_TEXALPHA) ? TEX_ALPHA : 0);
+	GL_TexFilters (glt);
+	ps2_tex_found++;
+	return true;
+}
+#endif
+
 /*
 ================
 GL_LoadTexture
@@ -1964,6 +2137,11 @@ gl_rebind:
 	glt->crc = crc;
 
 	GL_Bind (glt->texnum);
+#ifdef PLATFORM_PS2
+	if (PS2_LoadTex (glt, data))
+		;
+	else
+#endif
 	if (flags & TEX_RGBA)
 		GL_Upload32 ((unsigned int *)data, glt);
 	else	GL_Upload8 (data, glt);

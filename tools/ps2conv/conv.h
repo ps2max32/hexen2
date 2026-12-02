@@ -1,5 +1,6 @@
 /* ps2conv: Hexen II's data made into what the PS2 reads (the sounds as SPU
-   ADPCM: a file the game maps), from the pak*.pak of a game directory.
+   ADPCM, the images as paletted textures: files the game maps), from the
+   pak*.pak of a game directory.
    One source for the PC (Makefile: ps2conv, the game's `make pak`) and the
    PS2 (ps2.c: CONVERT.ELF, the game's setup= program, which converts the
    user's data before the game's first start, with a progress screen and
@@ -7,7 +8,8 @@
    wavs are read the same way: Hexen II's are Quake's); built as Quake
    III's, whose io.c this is.
 
-   The format is described where it is written: snd.c (ps2snd.bin).
+   The formats are described where they are written: snd.c (ps2snd.bin),
+   tex.c (ps2tex.bin).
 
    Files go through the functions below (io.c: stdio on the PC, maxsdk's
    mx_fio on the PS2). */
@@ -65,5 +67,7 @@ u32 pak_bytes(const pak_set *s);
 /* ---- the parts ---- */
 /* the sounds of a game directory as SPU ADPCM, into out (ps2snd.bin) */
 int cv_snd(const char *out, const char *gamedir);
+/* the images of a game directory as the GS's paletted textures, into out (ps2tex.bin) */
+int cv_tex(const char *out, const char *gamedir);
 
 #endif

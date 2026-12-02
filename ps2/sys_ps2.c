@@ -274,15 +274,17 @@ static void ps2_timedemo_end(int frames, const char *hist) {
 	/* the pool's frames: free, pinned memory (libgl's, the heaps) */
 	mx_printf("ps2: memory: %u frames, %u free, %u as pinned memory; %u VM pages pinned\n",
 	          s.frames, s.free_frames, s.pinned_frames, s.pinned);
-	/* the texture cache (GS memory): misses (an upload), entries evicted for
+	/* the textures: from ps2tex.bin (gl_draw.c) or made here, all along; the
+	   texture cache (GS memory): misses (an upload), entries evicted for
 	   room, textures placed from their tail as their head was not in memory
 	   (drawn coarser until the pager has it) and placed whole again since */
 	{
+		extern int ps2_tex_found, ps2_tex_made;
 		struct mx_vcache_stats v;
 		mx_vcache_stats(&v);
-		mx_printf("ps2: textures: %u lookups, %u misses, %u evicted; %u drawn from "
+		mx_printf("ps2: textures: %d from ps2tex.bin, %d made; %u lookups, %u misses, %u evicted; %u drawn from "
 		          "the tail (head not in memory), %u whole again\n",
-		          v.hits + v.misses - td_vc.hits - td_vc.misses, v.misses - td_vc.misses,
+		          ps2_tex_found, ps2_tex_made, v.hits + v.misses - td_vc.hits - td_vc.misses, v.misses - td_vc.misses,
 		          v.evicted - td_vc.evicted, v.proxies - td_vc.proxies, v.upgrades - td_vc.upgrades);
 	}
 	/* beam racing's passes (mxgl_beam_tune): late (left out), overtaken by

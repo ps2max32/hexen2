@@ -83,7 +83,7 @@ $(OUT)/hexen2.elf: $(OBJS) $(MXGL_OBJS) $(HLSL_OBJS) $(MX_LIB) $(MX_CRT0) $(MX_L
 
 # The store's package (ps2max32/store docs/index-format.md, "The package"):
 # hexen2/ with the program, CONVERT.ELF (its setup=: the sounds made for the
-# SPU2 at the first start) and its game.ini (ps2/game.ini: where its data
+# SPU2 and the textures made for the GS at the first start) and its game.ini (ps2/game.ini: where its data
 # is), no game data. The CI releases it on a tag v*
 package: $(OUT)/hexen2-ps2max.zip
 $(OUT)/hexen2-ps2max.zip: $(OUT)/hexen2.elf $(OUT)/CONVERT.ELF $(HERE)/ps2/game.ini
@@ -101,17 +101,18 @@ run: $(OUT)/hexen2.elf
 	cp $(OUT)/hexen2.elf $(RUNDIR)/hexen2.elf
 	MXLOAD="host:hexen2.elf" PCSX2_EE=interp $(PCSX2_RUN) $(MX_LOADER) $(or $(TIMEOUT),1800)
 
-# The sounds made for the SPU2 by tools/ps2conv on the PC (C: the same code
-# CONVERT.ELF runs on the PS2): $(RUNDIR)/data1/ps2snd.bin beside the paks,
-# where the game finds it (ps2/snd_ps2.c). Without it the game mixes as
-# before.
+# The sounds made for the SPU2 and the textures made for the GS by
+# tools/ps2conv on the PC (C: the same code CONVERT.ELF runs on the PS2):
+# $(RUNDIR)/data1/ps2snd.bin and ps2tex.bin beside the paks, where the game
+# finds them (ps2/snd_ps2.c, engine/h2shared/gl_draw.c). Without them the
+# game mixes and makes its textures as before.
 PS2CONV := $(PS2MAX)/build/apps/hexen2/ps2conv/ps2conv
 $(PS2CONV): $(wildcard $(HERE)/tools/ps2conv/*.[ch])
 	$(MAKE) -C $(HERE)/tools/ps2conv OUT=$(dir $(PS2CONV))
-pak: $(RUNDIR)/data1/ps2snd.bin
-$(RUNDIR)/data1/ps2snd.bin: $(PS2CONV)
+pak: $(RUNDIR)/data1/ps2snd.bin $(RUNDIR)/data1/ps2tex.bin
+$(RUNDIR)/data1/ps2snd.bin $(RUNDIR)/data1/ps2tex.bin: $(PS2CONV)
 	@[ -f $(RUNDIR)/data1/pak0.pak ] || { mkdir -p $(RUNDIR)/data1 && cp -rv "$(H2DATA)"/. $(RUNDIR)/data1/; }
-	$(PS2CONV) snd $@ $(RUNDIR)/data1
+	$(PS2CONV) $(if $(findstring ps2snd,$@),snd,tex) $@ $(RUNDIR)/data1
 
 # CONVERT.ELF: the same converter on the PS2, the game's setup= (game.ini):
 # the user's data made there at the first start, on the store's install
@@ -122,18 +123,18 @@ MXSHELL_OUT ?= $(PS2MAX)/build/apps/mxshell
 # Its version, in the stamp it writes: a hash of the sources that decide
 # what it makes (not ps2.c and io.c: its screen and its files), so that any
 # change to them makes the data again at the game's next start
-CONV_MADE := $(addprefix $(HERE)/tools/ps2conv/,conv.h pak.c snd.c)
+CONV_MADE := $(addprefix $(HERE)/tools/ps2conv/,conv.h pak.c snd.c tex.c)
 CONV_HASH := $(OUT)/ps2conv/hash.c
 $(CONV_HASH): FORCE
 	@mkdir -p $(dir $@)
 	@line="const char cv_hash[] = \"$$(cat $(CONV_MADE) | sha256sum | cut -c1-16)\";"; \
 	  [ "$$(cat $@ 2>/dev/null)" = "$$line" ] || echo "$$line" > $@
 FORCE:
-CONV_SRCS := $(addprefix $(HERE)/tools/ps2conv/,ps2.c io.c pak.c snd.c) $(CONV_HASH)
+CONV_SRCS := $(addprefix $(HERE)/tools/ps2conv/,ps2.c io.c pak.c snd.c tex.c) $(CONV_HASH)
 convert: $(OUT)/CONVERT.ELF
 $(OUT)/CONVERT.ELF: $(wildcard $(HERE)/tools/ps2conv/*.[ch]) $(CONV_HASH)
 	$(MAKE) -C $(MXSHELL) OUT=$(MXSHELL_OUT) app APP=h2convert APP_SRCS="$(CONV_SRCS)" \
-	        APP_CFLAGS='-DCV_PS2 -DCV_BASE=\"data1\" -I$(HERE)/tools/ps2conv -Wno-unused-parameter'
+	        APP_CFLAGS='-DCV_PS2 -DCV_TEX -DCV_BASE=\"data1\" -I$(HERE)/tools/ps2conv -Wno-unused-parameter'
 	@mkdir -p $(dir $@)
 	$(LLVM)/llvm-strip -o $@ $(MXSHELL_OUT)/app/h2convert.elf
 
