@@ -4,7 +4,7 @@
    way, the picture of the last frame as hexen2.tga. Sound, CD audio and
    MIDI are uHexen2's null drivers, the network loopback only. Time is the
    frames': each frame 1/PC_FPS of a second, so a run gives the same picture
-   each time (the PS2 build's FIXEDFPS=50). As apps/quake1's pc/sys_pc.c. */
+   each time (the PS2 build's FIXEDFPS=50). As games/quake1's pc/sys_pc.c. */
 
 #include <dirent.h>
 #include <fnmatch.h>

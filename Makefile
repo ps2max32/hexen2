@@ -15,7 +15,7 @@ HERE     := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 PS2MAX   ?= $(abspath $(HERE)/../..)
 MAXSDK   ?= $(PS2MAX)/libs/maxsdk
 MXGL     ?= $(PS2MAX)/libs/libgl
-OUT      ?= $(PS2MAX)/build/apps/hexen2
+OUT      ?= $(PS2MAX)/build/games/hexen2
 all: $(OUT)/hexen2.elf
 include $(MXGL)/mk/mxgl.mk
 # an MXOS program: in VM (ld/maxsdk-vm.ld), started by the kernel (apps/mxos)
@@ -106,7 +106,7 @@ run: $(OUT)/hexen2.elf
 # $(RUNDIR)/data1/ps2snd.bin and ps2tex.bin beside the paks, where the game
 # finds them (ps2/snd_ps2.c, engine/h2shared/gl_draw.c). Without them the
 # game mixes and makes its textures as before.
-PS2CONV := $(PS2MAX)/build/apps/hexen2/ps2conv/ps2conv
+PS2CONV := $(PS2MAX)/build/games/hexen2/ps2conv/ps2conv
 $(PS2CONV): $(wildcard $(HERE)/tools/ps2conv/*.[ch])
 	$(MAKE) -C $(HERE)/tools/ps2conv OUT=$(dir $(PS2CONV))
 pak: $(RUNDIR)/data1/ps2snd.bin $(RUNDIR)/data1/ps2tex.bin

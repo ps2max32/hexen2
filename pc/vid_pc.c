@@ -2,7 +2,7 @@
    and GL state on the host's OpenGL, drawn off screen (EGL pbuffer: no
    window, no display; LIBGL_ALWAYS_SOFTWARE=1 for Mesa's llvmpipe) in the
    PS2's PAL screen, 640 x 512, its 2D in 640 x 512 as the PS2's TV mode. No
-   input (the in_ps2.c calls as stubs), no video menu. As apps/quake1's
+   input (the in_ps2.c calls as stubs), no video menu. As games/quake1's
    pc/vid_pc.c. */
 
 #define __GL_FUNC_EXTERN

@@ -1,6 +1,6 @@
 # The PC build of the same engine (uHexen2's GL client, its non-PS2 paths)
 # on the host's OpenGL, off screen: the reference picture for libgl, as
-# apps/quake1's pc/.
+# games/quake1's pc/.
 #
 #   make -C pc [FRAMES=n] [ARGS="+map demo1"]  $(OUT)/hexen2-pc
 #   make -C pc run                              runs it in build/pcsx2-test
@@ -13,7 +13,7 @@
 
 HERE    := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 PS2MAX  ?= $(abspath $(HERE)/../../..)
-OUT     ?= $(PS2MAX)/build/apps/hexen2-pc
+OUT     ?= $(PS2MAX)/build/games/hexen2-pc
 E       := $(HERE)/../engine
 
 CC      ?= cc

@@ -3,7 +3,7 @@
    video.mode; or one MXOS allows on this TV, by name: "480p", "1080i",
    ...), drawn as the system draws (beam racing, colour depth: libgl's
    MXGL_SYSTEM); the Display menu's video page sets it. Made from uHexen2's
-   gl_viddos.c (the palette tables, GL_Init) and apps/quake1's vid_ps2.c
+   gl_viddos.c (the palette tables, GL_Init) and games/quake1's vid_ps2.c
    (the modes). */
 
 #define __GL_FUNC_EXTERN
