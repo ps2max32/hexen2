@@ -199,6 +199,46 @@ void EmitWaterPolys (msurface_t *fa)
 	else if (gl_waterripple.value > 10)
 		gl_waterripple.value = 10;
 
+#ifdef PLATFORM_PS2
+	/* single precision (the EE has no double FPU): the time's turns once a
+	   frame, then float per vertex */
+	{
+	static double	rt_time = -1;
+	static float	rt, rr;
+	if (rt_time != realtime)
+	{
+		rt_time = realtime;
+		rt = (float)fmod (realtime * TURBSCALE, 256.0);
+		rr = (float)fmod (realtime, 2 * M_PI);
+	}
+	for (p = fa->polys ; p ; p = p->next)
+	{
+		glBegin_fp (GL_POLYGON);
+		for (i = 0, v = p->verts[0]; i < p->numverts; i++, v += VERTEXSIZE)
+		{
+			os = v[3];
+			ot = v[4];
+
+			nv[0] = v[0];
+			nv[1] = v[1];
+			nv[2] = v[2];
+			if (gl_waterripple.value)
+				nv[2] += gl_waterripple.value*sinf(v[0]*0.05f + rr)*sinf(v[2]*0.05f + rr);
+
+			s = os + turbsin[(int)(ot*(0.125f*(float)TURBSCALE) + rt) & 255];
+			s *= (1.0f/64);
+
+			t = ot + turbsin[(int)(os*(0.125f*(float)TURBSCALE) + rt) & 255];
+			t *= (1.0f/64);
+
+			glTexCoord2f_fp (s, t);
+			glVertex3fv_fp (nv);
+		}
+		glEnd_fp ();
+	}
+	return;
+	}
+#endif
 	for (p = fa->polys ; p ; p = p->next)
 	{
 		glBegin_fp (GL_POLYGON);

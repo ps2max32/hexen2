@@ -1552,6 +1552,7 @@ void R_UpdateParticles (void)
 	float		frametime;
 	float		vel0, vel1, vel2;
 	float		colindex;
+	float		now;
 	vec3_t		diff;
 //	vec3_t		save_org;
 //	float		speed;
@@ -1570,11 +1571,12 @@ void R_UpdateParticles (void)
 	grav2 = frametime * sv_gravity.value * 0.025;
 	dvel = 4 * frametime;
 	percent = (frametime / HX_FRAME_TIME);
+	now = cl.time;	// die is a float: compared in single precision
 
 	for ( ;; )
 	{
 		kill = active_particles;
-		if (kill && kill->die < cl.time)
+		if (kill && kill->die < now)
 		{
 			active_particles = kill->next;
 			kill->next = free_particles;
@@ -1589,7 +1591,7 @@ void R_UpdateParticles (void)
 		for ( ;; )
 		{
 			kill = p->next;
-			if (kill && kill->die < cl.time)
+			if (kill && kill->die < now)
 			{
 				p->next = kill->next;
 				kill->next = free_particles;
