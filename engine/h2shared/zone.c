@@ -367,6 +367,30 @@ static int	hunk_high_used;
 static qboolean	hunk_tempactive;
 static int	hunk_tempmark;
 
+#ifdef PLATFORM_PS2
+/*
+PS2: Hunk_TempAlloc's memory (the files a load reads: models, sounds,
+pictures) from a heap of pages of its own, not the hunk's top: a freed block
+gives its whole pages back without a write to the swap file. The hunk's
+pages would stay as the load wrote them, and the pager would write them
+out, a page at a time, when the game wants memory. It is freed where the
+hunk's temp block was (hunk_tempactive cleared).
+*/
+#include <mx/mem.h>
+static struct mx_heap	*ps2_temp;
+static void		*ps2_temp_block;
+
+static void PS2_TempFree (void)
+{
+	if (ps2_temp_block)
+		mx_heap_free (ps2_temp, ps2_temp_block);
+	ps2_temp_block = NULL;
+}
+#define TEMP_FREED()	PS2_TempFree ()
+#else
+#define TEMP_FREED()
+#endif
+
 /*
 ==============
 Hunk_Check
@@ -442,7 +466,11 @@ void Hunk_FreeToLowMark (int mark)
 {
 	if (mark < 0 || mark > hunk_low_used)
 		Sys_Error ("%s: bad mark %i", __thisfunc__, mark);
+#ifndef PLATFORM_PS2	/* PS2: not cleared here: what is handed out is cleared then (a
+			   clear here touches every page of the old map, read back from
+			   the swap file if it was written out) */
 	memset (hunk_base + mark, 0, hunk_low_used - mark);
+#endif
 	hunk_low_used = mark;
 }
 
@@ -451,6 +479,7 @@ int	Hunk_HighMark (void)
 	if (hunk_tempactive)
 	{
 		hunk_tempactive = false;
+		TEMP_FREED ();
 		Hunk_FreeToHighMark (hunk_tempmark);
 	}
 
@@ -462,11 +491,14 @@ void Hunk_FreeToHighMark (int mark)
 	if (hunk_tempactive)
 	{
 		hunk_tempactive = false;
+		TEMP_FREED ();
 		Hunk_FreeToHighMark (hunk_tempmark);
 	}
 	if (mark < 0 || mark > hunk_high_used)
 		Sys_Error ("%s: bad mark %i", __thisfunc__, mark);
+#ifndef PLATFORM_PS2	/* PS2: as Hunk_FreeToLowMark */
 	memset (hunk_base + hunk_size - hunk_high_used, 0, hunk_high_used - mark);
+#endif
 	hunk_high_used = mark;
 }
 
@@ -487,6 +519,7 @@ void *Hunk_HighAllocName (int size, const char *name)
 	{
 		Hunk_FreeToHighMark (hunk_tempmark);
 		hunk_tempactive = false;
+		TEMP_FREED ();
 	}
 
 #ifdef PARANOID
@@ -532,11 +565,20 @@ void *Hunk_TempAlloc (int size)
 	{
 		Hunk_FreeToHighMark (hunk_tempmark);
 		hunk_tempactive = false;
+		TEMP_FREED ();
 	}
 
 	hunk_tempmark = Hunk_HighMark ();
 
+#ifdef PLATFORM_PS2
+	if (!ps2_temp)
+		ps2_temp = mx_heap_create ("h2.temp", MX_MEM_PAGED, 32u << 20);
+	buf = ps2_temp_block = ps2_temp ? mx_heap_alloc (ps2_temp, size, 16) : NULL;
+	if (!buf)
+		Sys_Error ("%s: failed on %i bytes", __thisfunc__, size);
+#else
 	buf = Hunk_HighAllocName (size, "temp");
+#endif
 
 	hunk_tempactive = true;
 
