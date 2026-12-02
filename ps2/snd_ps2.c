@@ -1,6 +1,6 @@
 /* snd_ps2.c: the sound driver (snd_sys.c's snddrv_ps2). uHexen2's mixer
    (snd_dma.c, snd_mix.c) paints at 22050 Hz 16-bit stereo into a ring here,
-   and from it into maxsdk's PCM stream (mx/snd.h: audsrv, which plays it
+   and from it into maxsdk's PCM stream (mx/snd.h: mxsnd, which plays it
    at 48 kHz). Submit sends what the mixer has painted since the last call
    (up to paintedtime), as far as the stream has room; GetDMAPos reports
    what has been sent as played. The sound plays the stream's ring later
@@ -20,7 +20,7 @@ static int sent; /* frames sent to the stream, as paintedtime counts them */
 static qboolean S_PS2_Init(dma_t *dma)
 {
 	if (mx_snd_init() < 0 || mx_snd_stream_format(RATE, 16, 2) < 0) {
-		Con_Printf("S_PS2_Init: no audsrv\n");
+		Con_Printf("S_PS2_Init: no sound module\n");
 		return false;
 	}
 	memset(dma, 0, sizeof(dma_t));
@@ -33,7 +33,7 @@ static qboolean S_PS2_Init(dma_t *dma)
 	shm->submission_chunk = 1;
 	shm->buffer = (unsigned char *)ring;
 	sent = 0;
-	Con_Printf("Sound: %d Hz 16-bit stereo through audsrv\n", RATE);
+	Con_Printf("Sound: %d Hz 16-bit stereo through mxsnd\n", RATE);
 	return true;
 }
 
@@ -79,7 +79,7 @@ snd_driver_t snddrv_ps2 = {
 	S_PS2_Submit,
 	S_PS2_Nothing, /* BlockSound */
 	S_PS2_Nothing, /* UnblockSound */
-	"PS2 audsrv",
+	"PS2 mxsnd",
 	SNDDRV_ID_PS2,
 	false,
 	NULL

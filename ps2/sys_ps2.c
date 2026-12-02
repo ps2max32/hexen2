@@ -239,7 +239,9 @@ int main(int argc, char **argv) {
 	/* the textures at full size (up to 256: libgl leaves their top levels
 	   out while GS memory refills, MXGL_TEX_AUTO in gl_vidps2.c), trilinear;
 	   the lightmaps a byte a texel (libgl draws them as Cd * As) */
-	static char line[512] = "hexen2 -lm_1 +gl_texturemode GL_LINEAR_MIPMAP_LINEAR " PS2_ARGS;
+	static char line[512] = "hexen2 -lm_1 +gl_texturemode GL_LINEAR_MIPMAP_LINEAR "
+	                        /* the sticks (in_ps2.c): after config.cfg */
+	                        "+joy_deadzone 0.22 +joy_curve 2 +joy_yawspeed 215 +joy_pitchspeed 145 " PS2_ARGS;
 	static char *args[64];
 	int n = 0;
 	for (char *p = strtok(line, " "); p && n < 63; p = strtok(NULL, " "))

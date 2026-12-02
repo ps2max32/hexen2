@@ -50,13 +50,13 @@ static float stick[4]; /* right x, y, left x, y: -1 .. 1 */
 
 /* the sticks (the console or config.cfg change them) */
 static cvar_t joy_deadzone = {"joy_deadzone", "0.22", CVAR_ARCHIVE};
-static cvar_t joy_curve = {"joy_curve", "1.5", CVAR_ARCHIVE};
-static cvar_t joy_yawspeed = {"joy_yawspeed", "270", CVAR_ARCHIVE};
-static cvar_t joy_pitchspeed = {"joy_pitchspeed", "175", CVAR_ARCHIVE};
+static cvar_t joy_curve = {"joy_curve", "2", CVAR_ARCHIVE};
+static cvar_t joy_yawspeed = {"joy_yawspeed", "215", CVAR_ARCHIVE};
+static cvar_t joy_pitchspeed = {"joy_pitchspeed", "145", CVAR_ARCHIVE};
 
 /* A stick's two axes (-1 .. 1) as a PS4 or PS5 game takes them: a round dead
    zone dz (drift, also diagonal), the rest stretched to 0 .. 1 and raised to
-   the power curve (1: linear; 1.5: finer aim near the middle, full speed
+   the power curve (1: linear; 2: finer aim near the middle, full speed
    at the edge), the direction kept */
 static void stick_shape(float *x, float *y, float dz, float curve) {
 	float m = sqrtf(*x * *x + *y * *y);
