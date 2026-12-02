@@ -100,6 +100,11 @@ sfxcache_t *S_LoadSound (sfx_t *s)
 	sfxcache_t	*sc;
 	byte	stackbuf[1*1024];		// avoid dirtying the cache heap
 
+#ifdef PLATFORM_PS2
+	/* the SPU2's voices: its sfxcache_t is the sound's own (ps2/snd_ps2.c) */
+	if (ps2_sndhw && s->ps2Adpcm)
+		return &s->ps2Cache;
+#endif
 // see if still in memory
 	sc = (sfxcache_t *) Cache_Check (&s->cache);
 	if (sc)
@@ -112,6 +117,12 @@ sfxcache_t *S_LoadSound (sfx_t *s)
 	q_strlcat(namebuffer, s->name, sizeof(namebuffer));
 
 //	Con_Printf ("loading %s\n",namebuffer);
+
+#ifdef PLATFORM_PS2
+	/* made for the SPU2 already (ps2snd.bin, tools/ps2conv): nothing to load */
+	if (ps2_sndhw && (sc = S_PS2_LoadPacked (s, namebuffer)) != NULL)
+		return sc;
+#endif
 
 	data = FS_LoadStackFile(namebuffer, stackbuf, sizeof(stackbuf), NULL);
 
@@ -134,6 +145,10 @@ sfxcache_t *S_LoadSound (sfx_t *s)
 		return NULL;
 	}
 
+#ifdef PLATFORM_PS2
+	if (ps2_sndhw)	/* SPU ADPCM for the SPU2's voices (ps2/snd_ps2.c) */
+		return S_PS2_LoadSound (s, &info, data + info.dataofs);
+#endif
 	stepscale = (float)info.rate / shm->speed;
 	len = info.samples / stepscale;
 

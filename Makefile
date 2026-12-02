@@ -52,6 +52,9 @@ PS2SRC   := sys_ps2 gl_vidps2 in_ps2 snd_ps2 net_ps2 ps2_file
 
 OBJS     := $(patsubst %,$(OUT)/h2/%.o,$(ENGINE)) $(patsubst %,$(OUT)/ps2/%.o,$(PS2SRC))
 
+# the SPU2's sound (ps2/snd_ps2.c) is new code: C11 (loop variables, _Static_assert)
+$(OUT)/ps2/snd_ps2.o: H2CFLAGS += -std=gnu11
+
 vpath %.c $(E)/hexen2 $(E)/h2shared $(HERE)/common
 $(OUT)/h2/%.o: %.c
 	@mkdir -p $(dir $@)
@@ -79,13 +82,14 @@ $(OUT)/hexen2.elf: $(OBJS) $(MXGL_OBJS) $(HLSL_OBJS) $(MX_LIB) $(MX_CRT0) $(MX_L
 	$(call link,$@,--defsym=__mx_stack_size=0x100000 $(MX_CRT0) $(OBJS) $(MXGL_OBJS) $(HLSL_OBJS) $(LIBC_LIBS))
 
 # The store's package (ps2max32/store docs/index-format.md, "The package"):
-# hexen2/ with the program and its game.ini (ps2/game.ini: where its data
+# hexen2/ with the program, CONVERT.ELF (its setup=: the sounds made for the
+# SPU2 at the first start) and its game.ini (ps2/game.ini: where its data
 # is), no game data. The CI releases it on a tag v*
 package: $(OUT)/hexen2-ps2max.zip
-$(OUT)/hexen2-ps2max.zip: $(OUT)/hexen2.elf $(HERE)/ps2/game.ini
+$(OUT)/hexen2-ps2max.zip: $(OUT)/hexen2.elf $(OUT)/CONVERT.ELF $(HERE)/ps2/game.ini
 	rm -rf $(OUT)/pkg && mkdir -p $(OUT)/pkg/hexen2
 	$(LLVM)/llvm-strip -o $(OUT)/pkg/hexen2/hexen2.elf $<
-	cp $(HERE)/ps2/game.ini $(OUT)/pkg/hexen2/
+	cp $(OUT)/CONVERT.ELF $(HERE)/ps2/game.ini $(OUT)/pkg/hexen2/
 	cd $(OUT)/pkg && python3 -c 'import sys, os, zipfile; z = zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED); [z.write(os.path.join(d, f)) for d, _, fs in sorted(os.walk(sys.argv[2])) for f in sorted(fs)]; z.close()' $@ hexen2
 
 # ---- running --------------------------------------------------------------------
@@ -97,9 +101,45 @@ run: $(OUT)/hexen2.elf
 	cp $(OUT)/hexen2.elf $(RUNDIR)/hexen2.elf
 	MXLOAD="host:hexen2.elf" PCSX2_EE=interp $(PCSX2_RUN) $(MX_LOADER) $(or $(TIMEOUT),1800)
 
+# The sounds made for the SPU2 by tools/ps2conv on the PC (C: the same code
+# CONVERT.ELF runs on the PS2): $(RUNDIR)/data1/ps2snd.bin beside the paks,
+# where the game finds it (ps2/snd_ps2.c). Without it the game mixes as
+# before.
+PS2CONV := $(PS2MAX)/build/apps/hexen2/ps2conv/ps2conv
+$(PS2CONV): $(wildcard $(HERE)/tools/ps2conv/*.[ch])
+	$(MAKE) -C $(HERE)/tools/ps2conv OUT=$(dir $(PS2CONV))
+pak: $(RUNDIR)/data1/ps2snd.bin
+$(RUNDIR)/data1/ps2snd.bin: $(PS2CONV)
+	@[ -f $(RUNDIR)/data1/pak0.pak ] || { mkdir -p $(RUNDIR)/data1 && cp -rv "$(H2DATA)"/. $(RUNDIR)/data1/; }
+	$(PS2CONV) snd $@ $(RUNDIR)/data1
+
+# CONVERT.ELF: the same converter on the PS2, the game's setup= (game.ini):
+# the user's data made there at the first start, on the store's install
+# screen (MXSHELL's drawing: its `app` target builds it)
+MXSHELL ?= $(PS2MAX)/apps/mxshell
+# its build directory, given to its make (an OUT given here would reach it too)
+MXSHELL_OUT ?= $(PS2MAX)/build/apps/mxshell
+# Its version, in the stamp it writes: a hash of the sources that decide
+# what it makes (not ps2.c and io.c: its screen and its files), so that any
+# change to them makes the data again at the game's next start
+CONV_MADE := $(addprefix $(HERE)/tools/ps2conv/,conv.h pak.c snd.c)
+CONV_HASH := $(OUT)/ps2conv/hash.c
+$(CONV_HASH): FORCE
+	@mkdir -p $(dir $@)
+	@line="const char cv_hash[] = \"$$(cat $(CONV_MADE) | sha256sum | cut -c1-16)\";"; \
+	  [ "$$(cat $@ 2>/dev/null)" = "$$line" ] || echo "$$line" > $@
+FORCE:
+CONV_SRCS := $(addprefix $(HERE)/tools/ps2conv/,ps2.c io.c pak.c snd.c) $(CONV_HASH)
+convert: $(OUT)/CONVERT.ELF
+$(OUT)/CONVERT.ELF: $(wildcard $(HERE)/tools/ps2conv/*.[ch]) $(CONV_HASH)
+	$(MAKE) -C $(MXSHELL) OUT=$(MXSHELL_OUT) app APP=h2convert APP_SRCS="$(CONV_SRCS)" \
+	        APP_CFLAGS='-DCV_PS2 -DCV_BASE=\"data1\" -I$(HERE)/tools/ps2conv -Wno-unused-parameter'
+	@mkdir -p $(dir $@)
+	$(LLVM)/llvm-strip -o $@ $(MXSHELL_OUT)/app/h2convert.elf
+
 clean:
 	rm -rf $(OUT)
 
-.PHONY: all run clean package
+.PHONY: all run clean package pak convert FORCE
 
 -include $(shell find $(OUT) -name '*.d' 2>/dev/null)
