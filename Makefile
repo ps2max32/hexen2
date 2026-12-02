@@ -34,7 +34,7 @@ P        := $(HERE)/ps2
 H2CFLAGS  = $(filter-out -fno-common -ffreestanding -Wall -Wextra -Wno-unused-parameter -std=gnu11,$(CFLAGS)) \
             -std=gnu99 -w -MMD -fno-strict-aliasing -ffast-math -fapprox-func \
             -cl-single-precision-constant -nostdlibinc -isystem $(PICOLIBC)/include \
-            -DGLQUAKE -D__PS2__ -DNDEBUG -D_NO_CDAUDIO -D_NO_MIDIDRV \
+            -DGLQUAKE -D__PS2__ -DNDEBUG -DGL_GLEXT_PROTOTYPES -D_NO_CDAUDIO -D_NO_MIDIDRV \
             -I$(E)/hexen2 -I$(E)/h2shared -I$(HERE)/common -I$(P) -I$(OUT)/ps2 -I$(MXGL_INC) $(MXGL_DEFS) \
             -include $(P)/ps2_stdio.h -include $(P)/ps2_math.h
 

@@ -389,6 +389,89 @@ BRUSH MODELS
 =============================================================
 */
 
+#ifdef PLATFORM_PS2
+/* The world's polygons (glpoly_t: x, y, z, s, t, lightmap s, t) in one
+   buffer object, made with the lightmaps (PS2_BuildWorldBuffer); the arrays
+   point into it while ps2_world_st is the texture coordinates' offset (3,
+   or 5 for the lightmap's): -1 when other code set its own arrays */
+static GLuint ps2_world_buf;
+int ps2_world_st = -1;
+
+static void PS2_BuildWorldBuffer (void)
+{
+	int		j, i, n = 0;
+	qmodel_t	*m;
+	float		*v, *d;
+
+	for (j = 1; j < MAX_MODELS && (m = cl.model_precache[j]); j++)
+		if (m->name[0] != '*')
+			for (i = 0; i < m->numsurfaces; i++)
+				if (m->surfaces[i].polys && !(m->surfaces[i].flags & (SURF_DRAWTURB|SURF_DRAWSKY)))
+					n += m->surfaces[i].polys->numverts;
+	if (!ps2_world_buf)
+		glGenBuffers (1, &ps2_world_buf);
+	ps2_world_st = -1;
+	d = v = (float *) malloc (n * VERTEXSIZE * sizeof(float) + 4);
+	if (!v)
+		return;
+	n = 0;
+	for (j = 1; j < MAX_MODELS && (m = cl.model_precache[j]); j++)
+		if (m->name[0] != '*')
+			for (i = 0; i < m->numsurfaces; i++)
+			{
+				glpoly_t *p = m->surfaces[i].polys;
+				if (!p || (m->surfaces[i].flags & (SURF_DRAWTURB|SURF_DRAWSKY)))
+					continue;
+				memcpy (d, p->verts, p->numverts * VERTEXSIZE * sizeof(float));
+				d += p->numverts * VERTEXSIZE;
+				p->ps2_first = 1 + n;
+				n += p->numverts;
+			}
+	glGetError ();
+	glBindBuffer (GL_ARRAY_BUFFER, ps2_world_buf);
+	glBufferData (GL_ARRAY_BUFFER, n * VERTEXSIZE * sizeof(float), v, GL_STATIC_DRAW);
+	glBindBuffer (GL_ARRAY_BUFFER, 0);
+	free (v);
+	/* no room (core memory): the polygons drawn from their own vertices */
+	if (glGetError () == GL_OUT_OF_MEMORY)
+	{
+		Con_Printf ("world buffer: out of memory (%d vertices)\n", n);
+		for (j = 1; j < MAX_MODELS && (m = cl.model_precache[j]); j++)
+			if (m->name[0] != '*')
+				for (i = 0; i < m->numsurfaces; i++)
+					if (m->surfaces[i].polys)
+						m->surfaces[i].polys->ps2_first = 0;
+	}
+}
+
+/* a polygon: from the world's buffer object if it is in it, else from its
+   own vertices; st the offset of the texture coordinates */
+static void PS2_DrawPoly (glpoly_t *p, int st)
+{
+	if (p->ps2_first)
+	{
+		if (ps2_world_st != st)
+		{
+			glEnableClientState (GL_VERTEX_ARRAY);
+			glEnableClientState (GL_TEXTURE_COORD_ARRAY);
+			glBindBuffer (GL_ARRAY_BUFFER, ps2_world_buf);
+			glVertexPointer (3, GL_FLOAT, VERTEXSIZE * sizeof(float), (void *)0);
+			glTexCoordPointer (2, GL_FLOAT, VERTEXSIZE * sizeof(float), (void *)(st * sizeof(float)));
+			glBindBuffer (GL_ARRAY_BUFFER, 0);
+			ps2_world_st = st;
+		}
+		glDrawArrays (GL_POLYGON, p->ps2_first - 1, p->numverts);
+		return;
+	}
+	ps2_world_st = -1;
+	glEnableClientState (GL_VERTEX_ARRAY);
+	glEnableClientState (GL_TEXTURE_COORD_ARRAY);
+	glVertexPointer (3, GL_FLOAT, VERTEXSIZE * sizeof(float), p->verts[0]);
+	glTexCoordPointer (2, GL_FLOAT, VERTEXSIZE * sizeof(float), &p->verts[0][st]);
+	glDrawArrays (GL_POLYGON, 0, p->numverts);
+}
+#endif
+
 /*
 ================
 DrawGLWaterPoly
@@ -488,6 +571,10 @@ static void DrawGLPoly (glpoly_t *p)
 	int	i;
 	float	*v;
 
+#ifdef PLATFORM_PS2
+	PS2_DrawPoly (p, 3);
+	return;
+#endif
 	glBegin_fp (GL_POLYGON);
 	v = p->verts[0];
 	for (i = 0; i < p->numverts; i++, v+= VERTEXSIZE)
@@ -582,6 +669,9 @@ static void R_BlendLightmaps (qboolean Translucent)
 				DrawGLWaterPolyLightmap (p);
 			else
 			{
+#ifdef PLATFORM_PS2
+				PS2_DrawPoly (p, 5);
+#else
 				glBegin_fp (GL_POLYGON);
 				v = p->verts[0];
 				for (j = 0; j < p->numverts; j++, v+= VERTEXSIZE)
@@ -590,6 +680,7 @@ static void R_BlendLightmaps (qboolean Translucent)
 					glVertex3fv_fp (v);
 				}
 				glEnd_fp ();
+#endif
 			}
 		}
 	}
@@ -1207,21 +1298,31 @@ WORLD MODEL
 R_RecursiveWorldNode
 ================
 */
-static void R_RecursiveWorldNode (mnode_t *node)
+static void R_RecursiveWorldNode (mnode_t *node, int clipflags)
 {
-	int		c, side;
+	int		c, side, i;
 	mplane_t	*plane;
 	msurface_t	*surf, **mark;
 	mleaf_t		*pleaf;
-	double		dot;
+	float		dot;	// float: the EE has no double FPU
 
 	if (node->contents == CONTENTS_SOLID)
 		return;		// solid
 
 	if (node->visframe != r_visframecount)
 		return;
-	if (R_CullBox (node->minmaxs, node->minmaxs+3))
-		return;
+	// the frustum planes the node's box is not wholly inside of (a box
+	// inside a plane's side has all its children inside too)
+	for (i = 0; i < 4; i++)
+	{
+		if (!(clipflags & (1 << i)))
+			continue;
+		side = BoxOnPlaneSide (node->minmaxs, node->minmaxs+3, &frustum[i]);
+		if (side == 2)
+			return;
+		if (side == 1)
+			clipflags &= ~(1 << i);
+	}
 
 // if a leaf node, draw stuff
 	if (node->contents < 0)
@@ -1274,7 +1375,7 @@ static void R_RecursiveWorldNode (mnode_t *node)
 		side = 1;
 
 // recurse down the children, front side first
-	R_RecursiveWorldNode (node->children[side]);
+	R_RecursiveWorldNode (node->children[side], clipflags);
 
 // draw stuff
 	c = node->numsurfaces;
@@ -1283,9 +1384,9 @@ static void R_RecursiveWorldNode (mnode_t *node)
 	{
 		surf = cl.worldmodel->surfaces + node->firstsurface;
 
-		if (dot < 0 -BACKFACE_EPSILON)
+		if (dot < (float)(0 -BACKFACE_EPSILON))
 			side = SURF_PLANEBACK;
-		else if (dot > BACKFACE_EPSILON)
+		else if (dot > (float)BACKFACE_EPSILON)
 			side = 0;
 
 		for ( ; c ; c--, surf++)
@@ -1308,7 +1409,7 @@ static void R_RecursiveWorldNode (mnode_t *node)
 	}
 
 // recurse down the back side
-	R_RecursiveWorldNode (node->children[!side]);
+	R_RecursiveWorldNode (node->children[!side], clipflags);
 }
 
 /*
@@ -1328,7 +1429,7 @@ void R_DrawWorld (void)
 	R_ClearSkyBox ();
 #endif
 
-	R_RecursiveWorldNode (cl.worldmodel->nodes);
+	R_RecursiveWorldNode (cl.worldmodel->nodes, 15);
 
 	DrawTextureChains (&r_worldentity);
 
@@ -1602,6 +1703,10 @@ void GL_BuildLightmaps (void)
 				BuildSurfaceDisplayList (m->surfaces + i);
 		}
 	}
+#ifdef PLATFORM_PS2
+	if (!draw_reinit)
+		PS2_BuildWorldBuffer ();
+#endif
 
 	if (gl_mtexable)
 		glActiveTextureARB_fp (GL_TEXTURE1_ARB);

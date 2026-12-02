@@ -539,6 +539,92 @@ static void GL_DrawAliasFrame (entity_t *e, aliashdr_t *paliashdr, int posenum)
 	else
 		r = g = b = 1;
 
+#ifdef PLATFORM_PS2
+	/* all the strips and fans of the model in one array, drawn in one call
+	   (glMultiModeDrawArraysIBM), not three calls a vertex */
+	{
+#define PS2_MAX_CMDV 4096
+#define PS2_MAX_PRIMS 512
+		static struct { float xyz[3], st[2]; byte c[4]; } buf[PS2_MAX_CMDV];
+		static GLenum pmode[PS2_MAX_PRIMS];
+		static int pfirst[PS2_MAX_PRIMS], pcount[PS2_MAX_PRIMS];
+		int nv = 0, np = 0;
+		float ca8;
+		int a, rgba = gl_lightmap_format == GL_RGBA;
+		extern int ps2_world_st;
+
+		/* glColor4f's bytes as libgl makes them: 255 * the value, clamped,
+		   the value as the calls below make it */
+#define PS2_BYTE(f)	((f) * 255 <= 0 ? 0 : (f) * 255 >= 255 ? 255 : (int)((f) * 255))
+		ca8 = model_constant_alpha;
+		a = PS2_BYTE(ca8);
+
+		ps2_world_st = -1;	/* the world's arrays (gl_rsurf.c) are not set now */
+		glEnableClientState (GL_VERTEX_ARRAY);
+		glEnableClientState (GL_TEXTURE_COORD_ARRAY);
+		glEnableClientState (GL_COLOR_ARRAY);
+		glVertexPointer (3, GL_FLOAT, sizeof(buf[0]), buf[0].xyz);
+		glTexCoordPointer (2, GL_FLOAT, sizeof(buf[0]), buf[0].st);
+		glColorPointer (4, GL_UNSIGNED_BYTE, sizeof(buf[0]), buf[0].c);
+		while (1)
+		{
+			GLenum mode = GL_TRIANGLE_STRIP;
+
+			count = *order++;
+			if (!count)
+				break;		// done
+			if (count < 0)
+			{
+				count = -count;
+				mode = GL_TRIANGLE_FAN;
+			}
+			if (count > PS2_MAX_CMDV)
+				count = PS2_MAX_CMDV;
+			if (nv + count > PS2_MAX_CMDV || np == PS2_MAX_PRIMS)
+			{
+				glMultiModeDrawArraysIBM (pmode, pfirst, pcount, np, sizeof(GLenum));
+				nv = np = 0;
+			}
+			pmode[np] = mode, pfirst[np] = nv, pcount[np] = count;
+			np++;
+			do
+			{
+				float f;
+
+				buf[nv].st[0] = ((float *)order)[0];
+				buf[nv].st[1] = ((float *)order)[1];
+				order += 2;
+				if (rgba)
+				{
+					l = shadedots[verts->lightnormalindex];
+					f = l * lightcolor[0], buf[nv].c[0] = PS2_BYTE(f);
+					f = l * lightcolor[1], buf[nv].c[1] = PS2_BYTE(f);
+					f = l * lightcolor[2], buf[nv].c[2] = PS2_BYTE(f);
+				}
+				else
+				{
+					l = shadedots[verts->lightnormalindex] * shadelight;
+					f = r * l, buf[nv].c[0] = PS2_BYTE(f);
+					f = g * l, buf[nv].c[1] = PS2_BYTE(f);
+					f = b * l, buf[nv].c[2] = PS2_BYTE(f);
+				}
+				buf[nv].c[3] = a;
+				buf[nv].xyz[0] = verts->v[0];
+				buf[nv].xyz[1] = verts->v[1];
+				buf[nv].xyz[2] = verts->v[2];
+				verts++, nv++;
+			} while (--count);
+		}
+		if (np)
+			glMultiModeDrawArraysIBM (pmode, pfirst, pcount, np, sizeof(GLenum));
+		glDisableClientState (GL_VERTEX_ARRAY);
+		glDisableClientState (GL_TEXTURE_COORD_ARRAY);
+		glDisableClientState (GL_COLOR_ARRAY);
+#undef PS2_BYTE
+		return;
+	}
+#endif
+
 	while (1)
 	{
 		// get the vertex count and primitive type
