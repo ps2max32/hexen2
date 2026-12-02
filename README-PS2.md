@@ -84,8 +84,8 @@ deflicker), as Quake's.
 
 ## Status
 
-On PCSX2 (EE interpreter, VM): the menus, the console, `demo1` and a timedemo of it
-(beam racing in 16-bit colour: the 24-bit one draws some textures with a wrong palette
-below the first strip on PCSX2, Quake's too; not the port's). CONVERT.ELF makes the same
+On PCSX2 (EE interpreter, VM): the menus, the console, `demo1` and a timedemo of it, with
+beam racing in 16 and 24-bit colour (24-bit needs maxsdk's hires with the last strip's Z
+room, 6737fd2: without it the textures below the first strip drew with wrong colours). CONVERT.ELF makes the same
 ps2snd.bin and ps2tex.bin on PCSX2 as `make pak` on the PC. Not tried on the PS2 since
 these changes.
