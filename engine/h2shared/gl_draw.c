@@ -51,6 +51,9 @@ static GLuint		char_texture;
 static GLuint		cs_texture;	// crosshair texture
 static GLuint		char_smalltexture;
 static GLuint		char_menufonttexture;
+/* the part of the menu's font's and the console background's textures that
+   is the picture (PS2: at the top left of a larger texture) */
+static float		menufont_part[2] = {1, 1}, conback_part[2] = {1, 1};
 
 // Crosshair texture is a 32x32 alpha map with 8 levels of alpha.
 // The format is similar to an X11 pixmap, but not the same.
@@ -122,6 +125,47 @@ hashindex_t	hash_cachepics;
 static byte	menuplyr_pixels[MAX_PLAYER_CLASS][PLAYER_PIC_WIDTH*PLAYER_PIC_HEIGHT];
 
 
+#ifdef PLATFORM_PS2
+/* A picture whose sides are not powers of two, given by a caller that draws
+   only its part (ps2_pic_pad set: the pictures, the console's background,
+   the menu's font): as it is, at the top left of a texture of the next
+   powers of two, its last column and row repeated into the rest (bilinear
+   filtering at its edges reads its own texels); not scaled (conback, 320 x
+   200, was 128 x 128). PS2_PicPart gives the part to draw. */
+static int	ps2_pic_pad;
+
+static int PS2_PicPadded (int w, int h, int flags)
+{
+	int	pw, ph;
+
+	if (!ps2_pic_pad || (flags & (TEX_MIPMAP|TEX_RGBA)))
+		return 0;
+	for (pw = 1; pw < w; pw <<= 1)
+		;
+	for (ph = 1; ph < h; ph <<= 1)
+		;
+	return (pw != w || ph != h) && pw <= 1024 && ph <= 512;
+}
+
+static void PS2_PicPart (int w, int h, float *sh, float *th)
+{
+	int	pw, ph;
+
+	*sh = *th = 1;
+	if (!PS2_PicPadded (w, h, 0))
+		return;
+	for (pw = 1; pw < w; pw <<= 1)
+		;
+	for (ph = 1; ph < h; ph <<= 1)
+		;
+	*sh = (float)w / pw;
+	*th = (float)h / ph;
+}
+#define PIC_PART(gl, w, h)	do { ps2_pic_pad = 1; PS2_PicPart ((w), (h), &(gl).sh, &(gl).th); ps2_pic_pad = 0; } while (0)
+#else
+#define PIC_PART(gl, w, h)
+#endif
+
 static void Draw_PicCheckError (void *ptr, const char *name)
 {
 	if (!ptr)
@@ -145,6 +189,7 @@ qpic_t *Draw_PicFromFile (const char *name)
 	gl.sh = 1;
 	gl.tl = 0;
 	gl.th = 1;
+	PIC_PART (gl, p->width, p->height);
 	memcpy (p->data, &gl, sizeof(glpic_t));
 
 	return p;
@@ -162,6 +207,7 @@ qpic_t *Draw_PicFromWad (const char *name)
 	gl.sh = 1;
 	gl.tl = 0;
 	gl.th = 1;
+	PIC_PART (gl, p->width, p->height);
 	memcpy (p->data, &gl, sizeof(glpic_t));
 
 	return p;
@@ -229,6 +275,7 @@ qpic_t	*Draw_CachePic (const char *path)
 	gl.sh = 1;
 	gl.tl = 0;
 	gl.th = 1;
+	PIC_PART (gl, dat->width, dat->height);
 	memcpy (pic->pic.data, &gl, sizeof(glpic_t));
 
 	return &pic->pic;
@@ -284,6 +331,7 @@ qpic_t	*Draw_CacheLoadingPic (void)
 	gl.sh = 1;
 	gl.tl = 0;
 	gl.th = 1;
+	PIC_PART (gl, dat->width, dat->height);
 	memcpy (pic->pic.data, &gl, sizeof(glpic_t));
 
 	return &pic->pic;
@@ -548,13 +596,27 @@ void Draw_Init (void)
 		if (p->data[i] == 0)
 			p->data[i] = 255;	// proper transparent color
 	}
+#ifdef PLATFORM_PS2
+	ps2_pic_pad = 1;	/* its part: menufont_part */
+	PS2_PicPart (p->width, p->height, &menufont_part[0], &menufont_part[1]);
+#endif
 	char_menufonttexture = GL_LoadTexture ("menufont", p->data, p->width, p->height, TEX_ALPHA|TEX_LINEAR);
+#ifdef PLATFORM_PS2
+	ps2_pic_pad = 0;
+#endif
 
 	// load the console background
 	p = (qpic_t *)FS_LoadTempFile ("gfx/menu/conback.lmp", NULL);
 	Draw_PicCheckError (p, "gfx/menu/conback.lmp");
 	SwapPic (p);
+#ifdef PLATFORM_PS2
+	ps2_pic_pad = 1;	/* its part: conback_part */
+	PS2_PicPart (p->width, p->height, &conback_part[0], &conback_part[1]);
+#endif
 	conback = GL_LoadTexture ("conback", p->data, p->width, p->height, TEX_LINEAR);
+#ifdef PLATFORM_PS2
+	ps2_pic_pad = 0;
+#endif
 
 	// load the backtile
 	p = (qpic_t *)FS_LoadTempFile ("gfx/menu/backtile.lmp", NULL);
@@ -772,8 +834,8 @@ void Draw_BigCharacter (int x, int y, int num)
 	row = num / 8;
 	col = num % 8;
 
-	xsize = 0.125;
-	ysize = 0.25;
+	xsize = 0.125 * menufont_part[0];
+	ysize = 0.25 * menufont_part[1];
 	fcol = col*xsize;
 	frow = row*ysize;
 
@@ -906,6 +968,7 @@ qpic_t *Draw_CachePicNoTrans (const char *path)
 	gl.sh = 1;
 	gl.tl = 0;
 	gl.th = 1;
+	PIC_PART (gl, dat->width, dat->height);
 	memcpy (pic->pic.data, &gl, sizeof(glpic_t));
 
 	return &pic->pic;
@@ -929,14 +992,15 @@ void Draw_IntermissionPic (qpic_t *pic)
 	glTexParameterf_fp(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP);
 	glTexParameterf_fp(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP);
 
+	/* the picture's part of its texture (gl->sh, gl->th: PS2) */
 	glBegin_fp(GL_QUADS);
-	glTexCoord2f_fp(0.0f, 0.0f);
+	glTexCoord2f_fp(gl->sl, gl->tl);
 	glVertex2f_fp(0.0f, 0.0f);
-	glTexCoord2f_fp(1.0f, 0.0f);
+	glTexCoord2f_fp(gl->sh, gl->tl);
 	glVertex2f_fp(vid.width, 0.0f);
-	glTexCoord2f_fp(1.0f, 1.0f);
+	glTexCoord2f_fp(gl->sh, gl->th);
 	glVertex2f_fp(vid.width, vid.height);
-	glTexCoord2f_fp(0.0f, 1.0f);
+	glTexCoord2f_fp(gl->sl, gl->th);
 	glVertex2f_fp(0.0f, vid.height);
 	glEnd_fp();
 
@@ -999,14 +1063,14 @@ void Draw_PicCropped (int x, int y, qpic_t *pic)
 	{
 		height = vid.height-y;
 		tl = 0;
-		th = (height-0.01)/pic->height;
+		th = (height-0.01)/pic->height * gl->th;	/* gl->th: the picture's part (PS2) */
 	}
 	else if (y < 0)
 	{
 		height = pic->height+y;
 		y = -y;
-		tl = (y-0.01)/pic->height;
-		th = (pic->height-0.01)/pic->height;
+		tl = (y-0.01)/pic->height * gl->th;
+		th = (pic->height-0.01)/pic->height * gl->th;
 		y = 0;
 	}
 	else
@@ -1052,14 +1116,14 @@ void Draw_SubPicCropped (int x, int y, int h, qpic_t *pic)
 	{
 		height = vid.height-y;
 		tl = 0;
-		th = (height-0.01)/pic->height;
+		th = (height-0.01)/pic->height * gl->th;	/* gl->th: the picture's part (PS2) */
 	}
 	else if (y < 0)
 	{
 		height = pic->height+y;
 		y = -y;
-		tl = (y-0.01)/pic->height;
-		th = (pic->height-0.01)/pic->height;
+		tl = (y-0.01)/pic->height * gl->th;
+		th = (pic->height-0.01)/pic->height * gl->th;
 		y = 0;
 	}
 	else
@@ -1171,6 +1235,8 @@ Draw_ConsoleBackground
 */
 static void Draw_ConsolePic (int lines, float ofs, GLuint num, float alpha)
 {
+	float	sh = conback_part[0], th = conback_part[1];	/* num is conback */
+
 	glDisable_fp(GL_ALPHA_TEST);
 	glEnable_fp (GL_BLEND);
 	glCullFace_fp(GL_FRONT);
@@ -1178,13 +1244,13 @@ static void Draw_ConsolePic (int lines, float ofs, GLuint num, float alpha)
 	GL_Bind (num);
 
 	glBegin_fp (GL_QUADS);
-	glTexCoord2f_fp (0, 0 + ofs);
+	glTexCoord2f_fp (0, (0 + ofs) * th);
 	glVertex2f_fp (0, 0);
-	glTexCoord2f_fp (1, 0 + ofs);
+	glTexCoord2f_fp (sh, (0 + ofs) * th);
 	glVertex2f_fp (vid.conwidth, 0);
-	glTexCoord2f_fp (1, 1);
+	glTexCoord2f_fp (sh, th);
 	glVertex2f_fp (vid.conwidth, lines);
-	glTexCoord2f_fp (0, 1);
+	glTexCoord2f_fp (0, th);
 	glVertex2f_fp (0, lines);
 	glEnd_fp ();
 
@@ -1595,6 +1661,20 @@ static void GL_Upload32 (unsigned int *data, gltexture_t *glt)
 		scaled_height = 1;
 
 #ifdef PLATFORM_PS2
+	if (PS2_PicPadded (glt->width, glt->height, glt->flags))
+	{
+		int	x, y;
+
+		mark = Hunk_LowMark();
+		scaled = (unsigned int *) Hunk_AllocName(scaled_width * scaled_height * sizeof(unsigned int), "texbuf_pad");
+		for (y = 0; y < scaled_height; y++)
+			for (x = 0; x < scaled_width; x++)
+				scaled[y * scaled_width + x] = data[(y < glt->height ? y : glt->height - 1) * glt->width
+								    + (x < glt->width ? x : glt->width - 1)];
+		samples = (glt->flags & TEX_ALPHA) ? gl_alpha_format : gl_solid_format;
+		glTexImage2D_fp (GL_TEXTURE_2D, 0, samples, scaled_width, scaled_height, 0, GL_RGBA, GL_UNSIGNED_BYTE, scaled);
+		goto params;
+	}
 	/* the 2D's textures of a power of two up to 256 a side whole (the
 	   console's 256 x 128 font: halved, every other column of its letters
 	   is lost); the others at most gl_max_size (128) */
@@ -1682,6 +1762,9 @@ static void GL_Upload32 (unsigned int *data, gltexture_t *glt)
 	}
 #endif
 
+#ifdef PLATFORM_PS2
+params:
+#endif
 	if (glt->flags & TEX_NEAREST)
 	{
 		glTexParameterf_fp(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -1931,6 +2014,14 @@ GL_LoadPicTexture
 */
 GLuint GL_LoadPicTexture (qpic_t *pic)
 {
+#ifdef PLATFORM_PS2
+	GLuint	t;
+	ps2_pic_pad = 1;	/* its glpic_t's part: PIC_PART */
+	t = GL_LoadTexture ("", pic->data, pic->width, pic->height, TEX_ALPHA|TEX_NEAREST);
+	ps2_pic_pad = 0;
+	return t;
+#else
 	return GL_LoadTexture ("", pic->data, pic->width, pic->height, TEX_ALPHA|TEX_NEAREST);
+#endif
 }
 

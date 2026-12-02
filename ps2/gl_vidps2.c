@@ -150,10 +150,10 @@ static void GL_Init(void) {
 	Con_SafePrintf("GL_RENDERER: %s\n", (const char *)glGetString(GL_RENDERER));
 	Con_SafePrintf("GL_VERSION: %s\n", (const char *)glGetString(GL_VERSION));
 	gl_extensions = (const char *)glGetString(GL_EXTENSIONS);
-	/* 128 (MXGL_MAX_TEXTURE): the world's and the models' textures and
-	   the 2D's pictures at most 128 a side; the console's font whole
-	   (gl_draw.c's GL_Upload32) */
-	glGetIntegerv(GL_MAX_TEXTURE_SIZE, &gl_max_size);
+	/* the textures at full size, up to 256 a side, as Quake's (libgl
+	   leaves their top levels out while GS memory refills, MXGL_TEX_AUTO);
+	   GL_MAX_TEXTURE_SIZE says 128 */
+	gl_max_size = 256;
 
 	/* one texture unit (libgl's second is a second pass); the stencil's one bit
 	   is enough for the shadows (each pixel darkened once), -nostencil: without */
