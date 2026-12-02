@@ -7,8 +7,11 @@
 #include <fnmatch.h>
 
 #include <mx/mx.h>
+#include <mx/frame.h>
+#include <mx/hires.h>
 #include <mx/prof.h>
 #include <mx/sif.h>
+#include <mx/vcache.h>
 #include <mx/vm.h>
 #include <mxgl.h>
 
@@ -201,6 +204,11 @@ static u64 cycles(void) {
 	return (u64)high << 32 | c;
 }
 
+#if PS2_FIXED_FPS
+/* FIXEDFPS: each frame 1/PS2_FIXED_FPS of a second, not the clock's */
+static int frames_run;
+double Sys_DoubleTime(void) { return (double)frames_run / PS2_FIXED_FPS; }
+#else
 double Sys_DoubleTime(void) {
 	static u64 base;
 	u64 c = cycles();
@@ -208,6 +216,7 @@ double Sys_DoubleTime(void) {
 		base = c;
 	return (double)(c - base) / MX_EE_HZ;
 }
+#endif
 
 /* no clock: save games show this date */
 char *Sys_DateTimeString(char *buf) {
@@ -223,6 +232,105 @@ const char *Sys_ConsoleInput(void) { return NULL; }
 void Sys_Sleep(unsigned long msecs) {}
 char *Sys_GetClipboardData(void) { return NULL; }
 
+/* ---- the timedemo's memory counters ------------------------------------------- */
+
+/* At a timedemo's end: its TLB refills (all, of code) and swap ins a frame;
+   VMHIST=1 (PS2_VMHIST): also each 32 KiB page's refills in host:hexen2.hist
+   ("<address> <count>" a line, maxsdk's tools/vmhist.py names them by the map) */
+static struct mx_vm_stats td_vm;
+static struct mx_hires_stats td_hs;
+static struct mx_frame_stats td_fs;
+static struct mx_vcache_stats td_vc;
+static u32 td_ms; /* the clock's ms: the cycle counter's 32 bits last 14.6 s */
+
+static struct mx_vm_stats start_vm; /* at main's start: the load's paging */
+
+static void ps2_timedemo_begin(void) {
+	mx_vm_stats(&td_vm);
+	/* from the program's start to the timedemo's (the engine, the map) */
+	mx_printf("ps2: before the timedemo: %u ms; swap ins %u, outs %u, file ins %u, zero fills %u, drops %u\n",
+	          (u32)(Sys_DoubleTime() * 1000.0), td_vm.swap_ins - start_vm.swap_ins, td_vm.swap_outs - start_vm.swap_outs,
+	          td_vm.file_ins - start_vm.file_ins, td_vm.zero_fills - start_vm.zero_fills, td_vm.drops - start_vm.drops);
+	td_hs = mx_hires_stats, td_fs = mx_frame_stats;
+	mx_vcache_stats(&td_vc);
+	if (PS2_VMHIST)
+		mx_vm_refill_hist(NULL, 0);
+	td_ms = (u32)(Sys_DoubleTime() * 1000.0);
+}
+
+static void ps2_timedemo_end(int frames, const char *hist) {
+	u32 ms = (u32)(Sys_DoubleTime() * 1000.0) - td_ms;
+	struct mx_vm_stats s;
+	mx_vm_stats(&s);
+	if (frames < 1)
+		frames = 1;
+	u32 r = s.refills - td_vm.refills, ri = s.refills_i - td_vm.refills_i;
+	mx_printf("ps2: timedemo %d frames, %u us a frame; TLB refills %u a frame (%u of code), "
+	          "about %u%% of the time; swap ins %u, outs %u, file ins %u, zero fills %u, drops %u\n",
+	          frames, ms * 1000 / (u32)frames, r / (u32)frames, ri / (u32)frames,
+	          ms ? (u32)((unsigned long long)r * MX_VM_REFILL_CYCLES / 2949 / ms) : 0,
+	          s.swap_ins - td_vm.swap_ins, s.swap_outs - td_vm.swap_outs, s.file_ins - td_vm.file_ins,
+	          s.zero_fills - td_vm.zero_fills, s.drops - td_vm.drops);
+	/* the pool's frames: free, pinned memory (libgl's, the heaps) */
+	mx_printf("ps2: memory: %u frames, %u free, %u as pinned memory; %u VM pages pinned\n",
+	          s.frames, s.free_frames, s.pinned_frames, s.pinned);
+	/* the texture cache (GS memory): misses (an upload), entries evicted for
+	   room, textures placed from their tail as their head was not in memory
+	   (drawn coarser until the pager has it) and placed whole again since */
+	{
+		struct mx_vcache_stats v;
+		mx_vcache_stats(&v);
+		mx_printf("ps2: textures: %u lookups, %u misses, %u evicted; %u drawn from "
+		          "the tail (head not in memory), %u whole again\n",
+		          v.hits + v.misses - td_vc.hits - td_vc.misses, v.misses - td_vc.misses,
+		          v.evicted - td_vc.evicted, v.proxies - td_vc.proxies, v.upgrades - td_vc.upgrades);
+	}
+	/* beam racing's passes (mxgl_beam_tune): late (left out), overtaken by
+	   the beam (shown half drawn), records shown (at a strip's pass); the
+	   EE's waits for a record (the back buffer) and for ring space */
+	const struct mx_hires_stats *h = &mx_hires_stats;
+	if (h->fields != td_hs.fields)
+		mx_printf("ps2: beam %u fields, %u passes: %u late, %u overtaken; %u records shown (%u at a strip); "
+		          "waits for a record %u ms, for the ring %u ms\n",
+		          h->fields - td_hs.fields, h->passes - td_hs.passes, h->late - td_hs.late, h->over - td_hs.over,
+		          h->shown - td_hs.shown, h->shown_mid - td_hs.shown_mid,
+		          (mx_frame_stats.wait_buffer - td_fs.wait_buffer) / (MX_EE_HZ / 1000),
+		          (mx_frame_stats.wait_ring - td_fs.wait_ring) / (MX_EE_HZ / 1000));
+	if (h->fields != td_hs.fields) {
+		/* the passes of a field together, from each strip's mean (the
+		   VU1 and GS side of a frame: a field is 16.7 ms) */
+		u32 field_us = 0, longest = 0;
+		for (u32 k = 0; k < mx_hires_passes(); k++) {
+			u32 n = h->pass_n[k] - td_hs.pass_n[k];
+			field_us += n ? (h->pass_sum_us[k] - td_hs.pass_sum_us[k]) / n : 0;
+			longest = h->pass_us[k] > longest ? h->pass_us[k] : longest;
+		}
+		mx_printf("ps2: beam %u strips, a field's passes %u us on average, the longest pass %u us\n",
+		          mx_hires_passes(), field_us, longest);
+	}
+	if (!PS2_VMHIST)
+		return;
+	static struct mx_vm_hot hot[256];
+	static char text[256 * 24];
+	FILE *f = fopen(hist, "w");
+	u32 pages = 0;
+	for (;;) {
+		int k = mx_vm_refill_hist(hot, 256), len = 0;
+		if (k <= 0)
+			break;
+		for (int i = 0; i < k; i++)
+			len += sprintf(text + len, "%08x %u\n", (unsigned)hot[i].va, (unsigned)hot[i].count);
+		pages += (u32)k;
+		if (f)
+			fwrite(text, 1, (size_t)len, f);
+		if (k < 256)
+			break;
+	}
+	if (f)
+		fclose(f);
+	mx_printf("ps2: %u pages had TLB refills (%s: each page's)\n", pages, hist);
+}
+
 /* ---- main --------------------------------------------------------------------- */
 
 /* maxsdk's virtual memory (<mx/vm.h>): malloc (the hunk) in up to 128 MiB,
@@ -234,7 +342,12 @@ const struct mx_vm_config mx_vm_config = {
 	.clean_frames = 16,
 };
 
+/* a timedemo running, from host_framecount td_first */
+static int in_timedemo, td_first;
+#define in_timedemo_frames() (in_timedemo ? host_framecount - td_first : 0)
+
 int main(int argc, char **argv) {
+	mx_vm_stats(&start_vm);
 	/* the command line: the settings for the PS2, then PS2_ARGS */
 	/* the textures at full size (up to 256: libgl leaves their top levels
 	   out while GS memory refills, MXGL_TEX_AUTO in gl_vidps2.c), trilinear;
@@ -246,6 +359,13 @@ int main(int argc, char **argv) {
 	int n = 0;
 	for (char *p = strtok(line, " "); p && n < 63; p = strtok(NULL, " "))
 		args[n++] = p;
+	/* then the program's own: the shell's args= of game.ini, e.g.
+	   "-basedir ../DATA/hexen2" (the data elsewhere, game.ini's data=; what
+	   the game writes, config.cfg and saves, goes to ./data1 next to the
+	   program: quakefs.c's user directory); without -basedir the game's
+	   directory, "." */
+	for (int i = 1; i < argc && n < 63; i++)
+		args[n++] = argv[i];
 
 	memset(&parms, 0, sizeof parms);
 	parms.basedir = ".";
@@ -277,9 +397,37 @@ int main(int argc, char **argv) {
 	double oldtime = Sys_DoubleTime();
 	int last = -1;
 	for (;;) {
+#if PS2_FIXED_FPS
+		frames_run++;
+#endif
 		double newtime = Sys_DoubleTime();
 		Host_Frame(newtime - oldtime);
 		oldtime = newtime;
+		/* a timedemo (ARGS="+timedemo <demo>") ends the program when it is
+		   done: its result is the console's last line (PROF=1: and its
+		   profile) */
+		if (cls.timedemo && !in_timedemo) {
+			in_timedemo = 1;
+			td_first = host_framecount;
+			ps2_timedemo_begin();
+#if PS2_PROF
+			mx_prof_start(2000); /* PROF=1: the profile of the timedemo */
+#endif
+		} else if (!cls.timedemo && in_timedemo) {
+#if PS2_PROF
+			mx_prof_stop();
+			mx_prof_report(4000);
+#endif
+			ps2_timedemo_end(host_framecount - td_first, "hexen2.hist");
+			mx_exit(0);
+		}
+		/* SHOT=n: the timedemo's frame n, then the end (a timedemo plays a
+		   frame of the demo a frame: the same picture in every run) */
+		if (PS2_SHOT && in_timedemo_frames() >= PS2_SHOT) {
+			int r = mxgl_screenshot("hexen2.tga");
+			mx_printf("ps2: the timedemo's frame %d, picture hexen2.tga: %d\n", in_timedemo_frames(), r);
+			mx_exit(0);
+		}
 		if (host_framecount == last)
 			continue;
 		last = host_framecount;
@@ -293,7 +441,7 @@ int main(int argc, char **argv) {
 		if (PS2_FRAMES && last + 1 >= PS2_FRAMES) {
 #if PS2_PROF
 			mx_prof_stop();
-			mx_prof_report(600);
+			mx_prof_report(4000);
 #endif
 			int r = mxgl_screenshot("hexen2.tga");
 			mx_printf("ps2: %d frames, picture hexen2.tga: %d\n", last + 1, r);

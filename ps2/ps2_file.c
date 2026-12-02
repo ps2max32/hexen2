@@ -245,6 +245,27 @@ char *ps2_fgets(char *s, int n, FILE *f) {
   return s;
 }
 
+/* fscanf (demos, saved games): picolibc's vfscanf on a stream that reads
+   the ps2 file a character at a time; the character it reads too far and
+   puts back (in the stream's unget, as c + 1) goes back to the file */
+static FILE *scan_file;
+static int scan_get(FILE *s) {
+  (void)s;
+  int c = ps2_fgetc(scan_file);
+  return c < 0 ? _FDEV_EOF : c;
+}
+int ps2_fscanf(FILE *f, const char *fmt, ...) {
+  FILE in = FDEV_SETUP_STREAM(NULL, scan_get, NULL, _FDEV_SETUP_READ);
+  va_list ap;
+  scan_file = f;
+  va_start(ap, fmt);
+  int r = vfscanf(&in, fmt, ap);
+  va_end(ap);
+  if (in.unget)
+    ps2_fseek(f, -1, SEEK_CUR);
+  return r;
+}
+
 /* The IOP file server has remove and rename, but maxsdk's client does not:
    the engine only uses them for its own files (configs, demos). */
 int ps2_remove(const char *path) {

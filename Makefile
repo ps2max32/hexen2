@@ -61,15 +61,32 @@ $(OUT)/ps2/%.o: $(P)/%.c
 	$(CC) $(H2CFLAGS) -c $< -o $@
 
 # FRAMES: end after that many frames with a picture (host:hexen2.tga);
+# FIXEDFPS=n: the game's time 1/n s a frame, not the clock's (the same
+# picture at the same frame, whatever the speed);
+# VMHIST=1: a timedemo's TLB refills by page in host:hexen2.hist (maxsdk's tools/vmhist.py);
+# SHOT=n: with a timedemo, its frame n's picture (host:hexen2.tga), then the
+# end: the same picture in every run (a timedemo plays a frame of the demo
+# a frame), to compare two builds;
+# PROF=1: the profile of the second half of FRAMES, or of the timedemo;
 # ARGS: more of the command line. In $(OUT)/ps2/runcfg.h, rewritten only
 # when they change.
 RUNCFG := $(OUT)/ps2/runcfg.h
-$(shell mkdir -p $(OUT)/ps2; printf '#define PS2_FRAMES %s\n#define PS2_ARGS "%s"\n#define PS2_PROF %s\n' \
-  '$(or $(FRAMES),0)' '$(ARGS)' '$(or $(PROF),0)' > $(RUNCFG).new; \
+$(shell mkdir -p $(OUT)/ps2; printf '#define PS2_FRAMES %s\n#define PS2_ARGS "%s"\n#define PS2_PROF %s\n#define PS2_FIXED_FPS %s\n#define PS2_VMHIST %s\n#define PS2_SHOT %s\n' \
+  '$(or $(FRAMES),0)' '$(ARGS)' '$(or $(PROF),0)' '$(or $(FIXEDFPS),0)' '$(or $(VMHIST),0)' '$(or $(SHOT),0)' > $(RUNCFG).new; \
   cmp -s $(RUNCFG).new $(RUNCFG) || mv $(RUNCFG).new $(RUNCFG); rm -f $(RUNCFG).new)
 
 $(OUT)/hexen2.elf: $(OBJS) $(MXGL_OBJS) $(HLSL_OBJS) $(MX_LIB) $(MX_CRT0) $(MX_LD) $(LIBC_LIBS)
 	$(call link,$@,--defsym=__mx_stack_size=0x100000 $(MX_CRT0) $(OBJS) $(MXGL_OBJS) $(HLSL_OBJS) $(LIBC_LIBS))
+
+# The store's package (ps2max32/store docs/index-format.md, "The package"):
+# hexen2/ with the program and its game.ini (ps2/game.ini: where its data
+# is), no game data. The CI releases it on a tag v*
+package: $(OUT)/hexen2-ps2max.zip
+$(OUT)/hexen2-ps2max.zip: $(OUT)/hexen2.elf $(HERE)/ps2/game.ini
+	rm -rf $(OUT)/pkg && mkdir -p $(OUT)/pkg/hexen2
+	$(LLVM)/llvm-strip -o $(OUT)/pkg/hexen2/hexen2.elf $<
+	cp $(HERE)/ps2/game.ini $(OUT)/pkg/hexen2/
+	cd $(OUT)/pkg && python3 -c 'import sys, os, zipfile; z = zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED); [z.write(os.path.join(d, f)) for d, _, fs in sorted(os.walk(sys.argv[2])) for f in sorted(fs)]; z.close()' $@ hexen2
 
 # ---- running --------------------------------------------------------------------
 # the demo (hexen2demo_nov1997's data1: pak0.pak, progs.dat, default.cfg ...)
@@ -77,12 +94,12 @@ H2DATA   ?= $(PS2MAX)/build/data/hexen2demo/data1
 RUNDIR   := $(PS2MAX)/build/pcsx2-test
 run: $(OUT)/hexen2.elf
 	@[ -f $(RUNDIR)/data1/pak0.pak ] || { mkdir -p $(RUNDIR)/data1 && cp -rv "$(H2DATA)"/. $(RUNDIR)/data1/; }
-	cp $(OUT)/hexen2.elf $(RUNDIR)/hexen2.elf && echo "host:hexen2.elf" > $(RUNDIR)/mxload.txt
-	PCSX2_EE=interp $(PCSX2_RUN) $(MX_LOADER) $(or $(TIMEOUT),1800)
+	cp $(OUT)/hexen2.elf $(RUNDIR)/hexen2.elf
+	MXLOAD="host:hexen2.elf" PCSX2_EE=interp $(PCSX2_RUN) $(MX_LOADER) $(or $(TIMEOUT),1800)
 
 clean:
 	rm -rf $(OUT)
 
-.PHONY: all run clean
+.PHONY: all run clean package
 
 -include $(shell find $(OUT) -name '*.d' 2>/dev/null)

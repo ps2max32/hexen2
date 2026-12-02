@@ -26,6 +26,7 @@ int ps2_fputs(const char *s, FILE *f);
 int ps2_fputc(int c, FILE *f);
 int ps2_fgetc(FILE *f);
 char *ps2_fgets(char *s, int n, FILE *f);
+int ps2_fscanf(FILE *f, const char *fmt, ...);
 int ps2_remove(const char *path);
 int ps2_rename(const char *from, const char *to);
 int ps2_setvbuf(FILE *f, char *buf, int mode, size_t size);
@@ -54,6 +55,7 @@ void ps2_rewind(FILE *f);
 #undef getc
 #define getc ps2_fgetc
 #define fgets ps2_fgets
+#define fscanf ps2_fscanf
 #define remove ps2_remove
 #define rename ps2_rename
 #define setvbuf ps2_setvbuf
