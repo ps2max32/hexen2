@@ -3,20 +3,40 @@
 uHexen2 (Hammer of Thyrion, GPL) built for the PS2 with `libs/maxsdk` (clang, R5900) by
 `Makefile`: its GL client (`engine/hexen2`, `engine/h2shared`, `common`). The port is in
 `ps2/`; the engine changes are under `PLATFORM_PS2` (`common/arch_def.h`, defined for
-`__PS2__`) and few: `common/net_sys.h` (the socket type, no sockets), `sys.h` (no user
-directories), `snd_sys.[ch]` (the PS2 sound driver), `debuglog.c` (its includes),
-`gl_draw.c` (the console's font whole, below).
+`__PS2__`): `common/net_sys.h` (no sockets), `snd_sys.[ch]` (the PS2 sound driver),
+`snd_dma.c`, `snd_mem.c`, `q_sound.h` (the SPU2's sound), `gl_draw.c` (textures and
+pictures), `gl_rsurf.c`, `gl_rmain.c`, `gl_warp.c`, `r_part.c` (the renderer's fast
+paths), `zone.c` (temp memory), `menu.c` (the menus' size), `cmd.c`, `debuglog.c`. The
+tools for the game's data are in `tools/ps2conv` (as Quake's).
 
 ```
 make [FRAMES=n] [ARGS="+map demo1"]    $(OUT)/hexen2.elf (build/apps/hexen2)
 make run                               copies a data1 directory (H2DATA, by default
                                        build/data/hexen2demo/data1) to
                                        build/pcsx2-test/data1 and runs it in PCSX2
+make pak                               build/pcsx2-test/data1/ps2snd.bin: the sounds as
+                                       SPU ADPCM, ps2tex.bin: the images as paletted
+                                       textures (tools/ps2conv, C, on the PC)
+make convert                           CONVERT.ELF: the same converter on the PS2 (the
+                                       game.ini's setup=: the user's data made there
+                                       before the first start, with a progress screen
+                                       and Stop; ps2/<game>/ beside the game)
+make package                           hexen2-ps2max.zip: the store's package (the
+                                       program, CONVERT.ELF, ps2/game.ini; no game data)
 ```
 
 `FRAMES=n` ends the program after n drawn frames with a picture (`host:hexen2.tga`) and
-the test end marker; `ARGS` is added to the command line. It starts at the main menu (the
-demo's `hexen.rc` has `startdemos` commented out); `ARGS="+map demo1"` goes to a level.
+the test end marker; `ARGS` is added to the command line, then the program's own arguments
+(the shell's `args=` of game.ini). It starts at the main menu (the demo's `hexen.rc` has
+`startdemos` commented out); `ARGS="+map demo1"` goes to a level. `FIXEDFPS=50` makes the
+game's time 1/50 s a frame instead of the clock's. `ARGS="+timedemo <demo>"` ends the
+program when the timedemo is done, its result the last console line (`PROF=1`: with a
+profile of the timedemo), then `ps2:` lines: the time and paging before it, its time and
+TLB refills a frame, swap, the textures (from ps2tex.bin, made) and the texture cache, and
+with beam racing its passes; `SHOT=n` takes the picture at the timedemo's frame n and ends
+(the same picture in every run: to compare two builds); `VMHIST=1` writes each 32 KiB
+page's TLB refills of the timedemo to `host:hexen2.hist` (`libs/maxsdk/tools/vmhist.py`).
+The demo's paks have no demos: record one (`record <name> <map>`, then `stop`).
 
 ## Data
 
@@ -25,41 +45,38 @@ demo's `hexen.rc` has `startdemos` commented out); `ARGS="+map demo1"` goes to a
   Three levels (`demo1` .. `demo3`) and `ravdm1`.
 - Retail: `data1` of a retail copy patched to 1.11 (uHexen2's `h2patch`); the mission pack
   (`portals`) is not tried yet.
+- On the PS2: ps2/game.ini says the data is in `../DATA/hexen2` (`-basedir`); what the game
+  writes (`config.cfg`, saves) goes to `data1` next to the program, which is found first
+  (uHexen2's user directory).
 
 ## How
 
 | Part | How |
 |---|---|
-| Renderer | uHexen2's GL renderer on `libs/libgl` (OpenGL 1.1 subset on the GS), the GL calls direct (no `GL_DLSYM`); one texture unit (no multitexture), no stencil (no `r_shadows`); lightmaps a byte a texel (`-lm_1`: `GL_LUMINANCE`, blend `ZERO, ONE_MINUS_SRC_COLOR`, which libgl draws as `Cd * As`, as Quake's); textures at most 128 a side (libgl's `GL_MAX_TEXTURE_SIZE`) but the 2D's that are a power of two up to 256 (`gl_draw.c`: the 256 x 128 console font halved lost every other column of its letters) |
-| Video | `ps2/gl_vidps2.c` (from uHexen2's `gl_viddos.c` and apps/quake1's `vid_ps2.c`): the TV's mode, NTSC 640 x 448 or PAL 640 x 512 (the console's), or 1080i, with or without beam racing, 16 or 24-bit colour (below); the 2D in 640 x 448 / 512, in 1080i 640 x 360; trilinear; texture quality `gl_ps2texquality -1` (libgl's `MXGL_TEX_AUTO`), `gl_ps2texlimits 120,80,30` |
-| Files | stdio on the IOP file server (`host:`), `ps2/ps2_file.c` (apps/quake1's); the `Sys_` file calls (find, mkdir, file size, copy; rename is a copy) on `mx_fio_*` in `ps2/sys_ps2.c`; basedir and userdir `host:` |
-| Input | pad 0 (`ps2/in_ps2.c`): in the menus and the console the d-pad is the arrows, cross Enter, circle Escape, square Backspace; in the game R1 attack, cross jump, circle crouch, square use item, triangle next weapon, L1 / L2 inventory left / right, R2 run, L3 centre view (AUX keys, bound after the configs only where unbound: config.cfg keeps the player's own); left stick moves, right stick turns and looks (a round dead zone, `joy_deadzone` 0.22; on the right stick the curve `joy_curve` 1.5; `joy_yawspeed` 270 and `joy_pitchspeed` 175 degrees a second at full turn; the move goes where the stick points: one speed for both axes, with run and haste as the keys); START menu, SELECT `+showinfo`, R3 the counters on/off |
-| Memory | maxsdk's virtual memory (`mx_vm_config` in `ps2/sys_ps2.c`): `malloc` in up to 128 MiB, paged to the system's swap file; the hunk 32 MiB as uHexen2's default (`-heapsize <KiB>`); built into VM (an MXOS program, started by the kernel), only maxsdk, libc and libgl in physical memory; stack 1 MiB. In PCSX2 only on the EE interpreter (`PCSX2_EE=interp`) |
-| Sound | uHexen2's mixer (`snd_dma.c`, `snd_mix.c`) at 22050 Hz 16-bit stereo into a ring, sent to maxsdk's PCM stream (`mx/snd.h`, mxsnd on the IOP) by `ps2/snd_ps2.c` (`snddrv_ps2`) as far as the mixer has painted |
+| Textures | up to 256 a side (`gl_max_size`, as Quake's; libgl's `GL_MAX_TEXTURE_SIZE` says 128). `ps2tex.bin` (`tools/ps2conv/tex.c`, `make pak` or CONVERT.ELF): every image of the paks the game gives `GL_LoadTexture` (the maps' walls but the sky, the models' skins after `Mod_FloodFillSkin`, the sprites' frames, the pictures of `gfx.wad` and `gfx/`, the fonts) that libgl keeps as the shared palette's indices, made as `GL_Upload8`, `GL_Upload32` and libgl make it, level for level; the others (16 or 32-bit ones: skins scaled by `GL_ResampleTexture`, translucent models) the game makes as before. The game maps it and finds a texture there by a hash of what `GL_LoadTexture` is given (`gl_draw.c`'s `PS2_LoadTex`, libgl's `mxgl_TexImageMapped`): nothing is converted, scaled or mipmapped as a map loads, and a texture's upper levels are read from the file, given up without a write when memory is short. A picture whose sides are not powers of two is not scaled, with the file or without it, but drawn from the top left of a larger texture (the pictures' `glpic_t`, the console's background 320 x 200, the menu's big font 160 x 80; they were 128 x 128). `demo1` on PCSX2: 472 textures from the file, the same picture, the load 1.7 s shorter |
+| Renderer | uHexen2's GL renderer on `libs/libgl` (OpenGL 1.1 subset on the GS), the GL calls direct (no `GL_DLSYM`); one texture unit; lightmaps a byte a texel (`-lm_1`: `GL_LUMINANCE`, which libgl draws as `Cd * As`); as Quake's: the world's polygons in one buffer object drawn with `glDrawArrays`, an alias model's strips and fans in one `glMultiModeDrawArraysIBM` (its tint and alpha kept), the BSP walk with the frustum's clip flags in single precision, water and particles in single precision; stencil shadows on the GS's one stencil bit. `timedemo` on PCSX2: 65.7 -> 78.5 fps with these |
+| Video | `ps2/gl_vidps2.c`: the mode of `vid_ps2mode` (below); the 2D in 640 x the mode's lines, in the 720 and 1080 line modes 640 x 360; the menus in 640 x 480, 854 x 480 on a 16:9 picture; trilinear; the textures' top levels left out only while GS memory overflows or the swap file is read (`gl_ps2texquality -1`, libgl's `MXGL_TEX_AUTO`; `gl_ps2texlimits 120,80,30`) |
+| Files | stdio on the IOP file server, `ps2/ps2_file.c` (apps/quake1's, with `fscanf` for demos and saves); the `Sys_` file calls (find, mkdir, file size, copy; rename is a copy) on `mx_fio_*` in `ps2/sys_ps2.c`; paths relative to the program |
+| Input | pad 0 (`ps2/in_ps2.c`): in the menus and the console the d-pad is the arrows, cross Enter, circle Escape, square Backspace; in the game R1 attack, cross jump, circle crouch, square use item, triangle next weapon, L1 / L2 inventory left / right, R2 run, L3 centre view (AUX keys, bound after the configs only where unbound: config.cfg keeps the player's own); left stick moves, right stick turns and looks (as a PS4 or PS5 game: a round dead zone, `joy_deadzone` 0.22; on the right stick the curve `joy_curve` 2; `joy_yawspeed` 215 and `joy_pitchspeed` 145 degrees a second at full turn; the move goes where the stick points); START menu, SELECT `+showinfo`, R3 the counters on/off |
+| Memory | maxsdk's virtual memory (`mx_vm_config` in `ps2/sys_ps2.c`): `malloc` in up to 128 MiB, paged to the system's swap file; the hunk 32 MiB as uHexen2's default (`-heapsize <KiB>`); `Hunk_TempAlloc` (the files a load reads) from a heap of pages of its own, whose freed pages go back without a write to the swap file, and the hunk's freed memory not cleared when freed (it is when handed out); built into VM (an MXOS program, started by the kernel), only maxsdk, libc and libgl in physical memory; stack 1 MiB. In PCSX2 only on the EE interpreter (`PCSX2_EE=interp`) |
+| Sound | the SPU2's voices (`ps2/snd_ps2.c`, as Quake's): `snd_dma.c` keeps its channels and they go to maxsdk's sound channels (`mx/snd.h`, mxsnd on the IOP) once a frame, in place of the mixer; a sound is SPU ADPCM at its own rate, `ps2snd.bin`'s (mapped), copied into SPU RAM when it first plays (the short ones while the level loads, the others by a thread beside the game), those used longest ago leaving it when it is full. `make pak` or CONVERT.ELF makes `ps2snd.bin`; the game takes `ps2/<game>/ps2snd.bin` next to it, else `<basedir>/<game>/ps2snd.bin`. Without it uHexen2's mixer at 22050 Hz 16-bit stereo into mxsnd's PCM stream; `-ps2spu`: the SPU2's voices all the same (each sound encoded as the level loads), `-ps2mixer`: the mixer |
 | Network | loopback only (`ps2/net_ps2.c`; `net_dgrm.c` left out) |
 | Math | float literals (`-cl-single-precision-constant`) and float math.h (`ps2/ps2_math.h`): the FPU has no doubles |
 
-Not done yet: CD audio and MIDI music (uHexen2's null drivers), network play, Quake's fast
-paths (`PS2_DrawPoly`, the world in a buffer object, alias models through
-`mxgl_MultiDraw`): the world and models are drawn with uHexen2's `glBegin`/`glEnd`.
+Not done: CD audio and MIDI music (uHexen2's null drivers), network play.
 
-## Video modes: 1080i, beam racing, 24-bit colour
+## Video mode
 
-Options, Video Modes sets three things, each at once (as apps/quake1):
-
-- Resolution: the TV's mode or 1080i (`vid_mode 0` / `1`, not kept in the config: a TV
-  without 1080i would show nothing at the next start).
-- Beam racing (`vid_beam`, libgl's `MXGL_BEAM`): one buffer of a field's lines, drawn in
-  strips just ahead of the beam every field; more GS memory for textures, at most a frame
-  a field (60, PAL 50).
-- Colour (`vid_rgb24`, `MXGL_RGB24`): 24-bit colour, with beam racing in the TV's mode;
-  16-bit (dithered) otherwise.
-
-Only the TV's mode (PAL, 16-bit, no beam racing) is tried yet.
+Options, Video Modes chooses the mode and Apply sets it (`vid_ps2mode`, kept in the
+config): `auto` (the default) is the system's, MXOS's `video.mode`; the others are the
+modes MXOS allows on this TV (`480i`, `480p`, `720p`, `1080i`, ...), by name. Every mode is
+drawn as the system draws (libgl's `MXGL_SYSTEM`: the shell's beam racing, colour depth and
+deflicker), as Quake's.
 
 ## Status
 
-In PCSX2 (EE interpreter, VM): the menu, and `demo1` drawn right (about 2650 triangles,
-1.4 MB of textures in GS memory, none evicted). On the PS2 `demo1` runs, but a run has also
-been seen to lose the loader's connection while the level loads (no crash report; not found
-yet). Loading a level takes long on PCSX2's interpreter.
+On PCSX2 (EE interpreter, VM): the menus, the console, `demo1` and a timedemo of it
+(beam racing in 16-bit colour: the 24-bit one draws some textures with a wrong palette
+below the first strip on PCSX2, Quake's too; not the port's). CONVERT.ELF makes the same
+ps2snd.bin and ps2tex.bin on PCSX2 as `make pak` on the PC. Not tried on the PS2 since
+these changes.
