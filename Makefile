@@ -114,14 +114,13 @@ $(RUNDIR)/data1/ps2snd.bin $(RUNDIR)/data1/ps2tex.bin: $(PS2CONV)
 	@[ -f $(RUNDIR)/data1/pak0.pak ] || { mkdir -p $(RUNDIR)/data1 && cp -rv "$(H2DATA)"/. $(RUNDIR)/data1/; }
 	$(PS2CONV) $(if $(findstring ps2snd,$@),snd,tex) $@ $(RUNDIR)/data1
 
-# CONVERT.ELF: the same converter on the PS2, the game's setup= (game.ini):
-# the user's data made there at the first start, on the store's install
-# screen (MXSHELL's drawing: its `app` target builds it)
+# CONVERT.ELF: the same converter on the PS2, without a screen, the game's
+# setup= (game.ini): the user's data made there after its download or when
+# Play finds it not made; MXSHELL shows its progress (its downloader's port: the
+# message is in its src/dl.h, the only thing of the shell this uses)
 MXSHELL ?= $(PS2MAX)/apps/mxshell
-# its build directory, given to its make (an OUT given here would reach it too)
-MXSHELL_OUT ?= $(PS2MAX)/build/apps/mxshell
 # Its version, in the stamp it writes: a hash of the sources that decide
-# what it makes (not ps2.c and io.c: its screen and its files), so that any
+# what it makes (not ps2.c and io.c: its progress and its files), so that any
 # change to them makes the data again at the game's next start
 CONV_MADE := $(addprefix $(HERE)/tools/ps2conv/,conv.h pak.c snd.c tex.c)
 CONV_HASH := $(OUT)/ps2conv/hash.c
@@ -130,13 +129,20 @@ $(CONV_HASH): FORCE
 	@line="const char cv_hash[] = \"$$(cat $(CONV_MADE) | sha256sum | cut -c1-16)\";"; \
 	  [ "$$(cat $@ 2>/dev/null)" = "$$line" ] || echo "$$line" > $@
 FORCE:
-CONV_SRCS := $(addprefix $(HERE)/tools/ps2conv/,ps2.c io.c pak.c snd.c tex.c) $(CONV_HASH)
-convert: $(OUT)/CONVERT.ELF
-$(OUT)/CONVERT.ELF: $(wildcard $(HERE)/tools/ps2conv/*.[ch]) $(CONV_HASH)
-	$(MAKE) -C $(MXSHELL) OUT=$(MXSHELL_OUT) app APP=h2convert APP_SRCS="$(CONV_SRCS)" \
-	        APP_CFLAGS='-DCV_PS2 -DCV_TEX -DCV_BASE=\"data1\" -I$(HERE)/tools/ps2conv -Wno-unused-parameter'
+CONV_SRCS := $(addprefix $(HERE)/tools/ps2conv/,ps2.c io.c pak.c snd.c tex.c)
+CONV_OBJS := $(patsubst %.c,$(OUT)/convert/%.o,$(notdir $(CONV_SRCS))) $(OUT)/convert/hash.o
+CONV_CFLAGS = $(filter-out -ffreestanding,$(CFLAGS)) -MMD -nostdlibinc -isystem $(PICOLIBC)/include \
+              -DCV_PS2 -DCV_TEX -DCV_BASE=\"data1\" -I$(HERE)/tools/ps2conv -I$(MXSHELL)/src -Wno-unused-parameter
+$(OUT)/convert/%.o: $(HERE)/tools/ps2conv/%.c
 	@mkdir -p $(dir $@)
-	$(LLVM)/llvm-strip -o $@ $(MXSHELL_OUT)/app/h2convert.elf
+	$(CC) $(CONV_CFLAGS) -c $< -o $@
+$(OUT)/convert/hash.o: $(CONV_HASH)
+	@mkdir -p $(dir $@)
+	$(CC) $(CONV_CFLAGS) -c $< -o $@
+convert: $(OUT)/CONVERT.ELF
+$(OUT)/CONVERT.ELF: $(CONV_OBJS) $(MX_LIB) $(MX_CRT0) $(MX_LD) $(LIBC_LIBS)
+	$(call link,$(OUT)/convert/convert.elf,$(MX_CRT0) $(CONV_OBJS) $(LIBC_LIBS))
+	$(LLVM)/llvm-strip -o $@ $(OUT)/convert/convert.elf
 
 clean:
 	rm -rf $(OUT)

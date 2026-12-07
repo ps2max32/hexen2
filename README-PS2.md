@@ -19,8 +19,9 @@ make pak                               build/pcsx2-test/data1/ps2snd.bin: the so
                                        textures (tools/ps2conv, C, on the PC)
 make convert                           CONVERT.ELF: the same converter on the PS2 (the
                                        game.ini's setup=: the user's data made there
-                                       before the first start, with a progress screen
-                                       and Stop; ps2/<game>/ beside the game)
+                                       after its download or when Play finds it not made,
+                                       without a screen: the shell shows the progress;
+                                       ps2/<game>/ beside the game)
 make package                           hexen2-ps2max.zip: the store's package (the
                                        program, CONVERT.ELF, ps2/game.ini; no game data)
 make -C pc [FRAMES=n] [ARGS=...] run   the same engine on the PC's OpenGL (below)
